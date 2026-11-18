@@ -17,6 +17,9 @@
        de 2.5 m (empujón inmediato en XZ, limitado al radio de la arena).
        Tsuki «Corte Creciente»: línea rectilínea de 5.2 m delante,
        42 daño a todos los rivales en ella.
+       Li Wei «Palma de Qi»: cono frontal de 120° y 4 m, 25 daño +
+       knockback de 6 m (mismo clamp de arena que Goro) + stun de 0.8 s
+       (stunnedUntil; enemies.js enraíza al enemigo y cancela su windup).
        Cooldown por héroe (hero.special.cooldown). Devuelve false si
        está en cooldown o el jugador está muerto.
      Combat.updateSpecialHud(player, now) — refresca #hud-special
@@ -43,6 +46,11 @@ const TSUKI_LINE_HALF_WIDTH = 0.85;
 const GORO_SPIN_DAMAGE = 50;
 const GORO_SPIN_RADIUS = 3.5;          // m, 360°
 const GORO_KNOCKBACK = 2.5;            // m de empujón inmediato
+const LIWEI_PUSH_DAMAGE = 25;
+const LIWEI_PUSH_RANGE = 4;            // m de alcance del cono
+const LIWEI_PUSH_CONE_RAD = (120 * Math.PI) / 180; // cono frontal de 120°
+const LIWEI_KNOCKBACK = 6;             // m de empujón inmediato
+const LIWEI_STUN = 0.8;                // s de aturdimiento (stunnedUntil)
 const FLOATER_CAP = 20;
 const FLOATER_LIFE = 0.95;             // s
 const FLOATER_RISE = 1.7;              // m/s
@@ -154,7 +162,8 @@ function tryAttack(player, enemies, now) {
 
 /**
  * Especial (Q). Devuelve true si se ejecutó, false si está en cooldown/muerto.
- * Akane: línea de 8 m al frente · Goro: giro 360° con knockback · Tsuki: línea corta de 5.2 m.
+ * Akane: línea de 8 m al frente · Goro: giro 360° con knockback · Tsuki: línea
+ * corta de 5.2 m · Li Wei: cono de 120° a 4 m con knockback de 6 m y stun.
  */
 function trySpecial(player, enemies, now) {
   if (!player || !player.alive || !player.hero) return false;
@@ -168,6 +177,7 @@ function trySpecial(player, enemies, now) {
   const origin = player.group.position;
   const isGoro = player.hero.id === 'goro';
   const isTsuki = player.hero.id === 'tsuki';
+  const isLiWei = player.hero.id === 'liwei';
 
   player.specialCooldownUntil = t + cooldown;
   player.swingStart = t;
@@ -181,6 +191,13 @@ function trySpecial(player, enemies, now) {
     let hit = false;
     if (isGoro) {
       hit = dist <= GORO_SPIN_RADIUS;
+    } else if (isLiWei) {
+      // Cono frontal de 120°: mismo criterio angular que el ataque básico.
+      const angle = Math.atan2(dx, dz);
+      const hasLogic = typeof window !== 'undefined' && window.Logic;
+      hit = hasLogic
+        ? window.Logic.inArc(angle, facing, LIWEI_PUSH_CONE_RAD, dist, LIWEI_PUSH_RANGE)
+        : dist <= LIWEI_PUSH_RANGE && Math.abs(normalizeAngle(angle - facing)) <= LIWEI_PUSH_CONE_RAD / 2;
     } else {
       // Componente a lo largo y a lo ancho de la línea frontal de cada héroe.
       const along = dx * fwd.x + dz * fwd.z;
@@ -190,16 +207,19 @@ function trySpecial(player, enemies, now) {
       hit = along >= 0 && along <= lineRange && perp <= halfWidth;
     }
     if (!hit) continue;
-    const baseDamage = isGoro ? GORO_SPIN_DAMAGE : (isTsuki ? TSUKI_LINE_DAMAGE : AKANE_LINE_DAMAGE);
+    const baseDamage = isGoro ? GORO_SPIN_DAMAGE
+      : isLiWei ? LIWEI_PUSH_DAMAGE
+        : (isTsuki ? TSUKI_LINE_DAMAGE : AKANE_LINE_DAMAGE);
     const damage = Math.round(baseDamage * (player.damageMult || 1));
     const { killed } = dealDamage(enemy, damage);
-    if (isGoro && dist > 1e-4) {
+    const knockback = isGoro ? GORO_KNOCKBACK : (isLiWei ? LIWEI_KNOCKBACK : 0);
+    if (knockback > 0 && dist > 1e-4) {
       // Empujón radial desde el jugador, limitado al borde de la arena
       const nx = dx / dist;
       const nz = dz / dist;
       const maxR = Math.max((player.arenaRadius || 38) - 0.7, 1);
-      let newX = pos.x + nx * GORO_KNOCKBACK;
-      let newZ = pos.z + nz * GORO_KNOCKBACK;
+      let newX = pos.x + nx * knockback;
+      let newZ = pos.z + nz * knockback;
       const r = Math.hypot(newX, newZ);
       if (r > maxR) {
         newX = (newX / r) * maxR;
@@ -207,6 +227,14 @@ function trySpecial(player, enemies, now) {
       }
       pos.x = newX;
       pos.z = newZ;
+    }
+    if (isLiWei) {
+      // Stun breve: enemies.js enraíza al enemigo hasta stunnedUntil.
+      // Se cancela su windup en curso y se retrasa el próximo ataque.
+      enemy.stunnedUntil = Math.max(Number(enemy.stunnedUntil) || 0, t + LIWEI_STUN);
+      enemy.windupUntil = 0;
+      enemy.pendingDamage = 0;
+      enemy.attackCooldownUntil = Math.max(Number(enemy.attackCooldownUntil) || 0, t + LIWEI_STUN);
     }
     emitHit(enemy, damage, killed);
   }
@@ -352,6 +380,11 @@ export const Combat = {
   TSUKI_LINE_RANGE,
   GORO_SPIN_DAMAGE,
   GORO_SPIN_RADIUS,
+  LIWEI_PUSH_DAMAGE,
+  LIWEI_PUSH_RANGE,
+  LIWEI_PUSH_CONE_RAD,
+  LIWEI_KNOCKBACK,
+  LIWEI_STUN,
   FLOATER_CAP,
   tryAttack,
   trySpecial,

@@ -24,10 +24,12 @@
        (['ronin','bandido','lancero','brute','maestro']).
 
    Enemy (interfaz compatible con Combat):
-     { group, hp, maxHp, type, alive, attackCooldownUntil,
+     { group, hp, maxHp, type, alive, attackCooldownUntil, stunnedUntil,
        takeDamage(n), update(dt, playerPos, now, player) }
    (`alive` es requerido por Combat.aliveEnemies; sin él el enemigo
-   seguiría recibiendo golpes tras morir.)
+   seguiría recibiendo golpes tras morir. `stunnedUntil` lo aplica
+   Combat con la Palma de Qi de Li Wei: hasta ese instante el enemigo
+   queda enraizado, sin persecución, ataque ni windup.)
 
    IA por frame (tipos normales):
      - Si está en windup (originado al entrar en `range`), queda
@@ -664,6 +666,7 @@ function spawn(type, wave, map, scene) {
     rig: null,
     ownsResources: true, // geometrías/materiales no compartidos se liberan con Assets.disposeObject
     attackCooldownUntil: 0,
+    stunnedUntil: 0,     // s hasta el que el enemigo está aturdido (Palma de Qi)
     windupUntil: 0,      // 0 = sin windup en curso
     pendingDamage: 0,
     weaponBaseZ: null,   // rotación Z base del pivote de arma (se captura 1ª vez)
@@ -684,6 +687,17 @@ function spawn(type, wave, map, scene) {
       const prevX = group.position.x;
       const prevZ = group.position.z;
       const t = Number(now) || 0;
+      // Aturdimiento (p. ej. Palma de Qi de Li Wei): enraizado sin IA
+      // hasta stunnedUntil; se cancela cualquier windup y se repone la guardia.
+      if (this.stunnedUntil > t) {
+        if (this.windupUntil > 0) {
+          this.windupUntil = 0;
+          this.pendingDamage = 0;
+        }
+        setWindupPose(this, 0);
+        syncRigLocomotion(this, dt, prevX, prevZ);
+        return;
+      }
       if (type === 'maestro') {
         maestroUpdate(this, dt, playerPos, t, player, stats, arenaRadius, obstacles);
         syncRigLocomotion(this, dt, prevX, prevZ);

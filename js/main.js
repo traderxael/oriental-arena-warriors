@@ -963,7 +963,12 @@ function bindUI() {
     }
     if (code === 'KeyQ') {
       if (state === 'PLAY' && arena && arena.player && arena.player.alive) {
-        if (Combat.trySpecial(arena.player, enemies, playTime)) VFX.addShake(0.25);
+        if (Combat.trySpecial(arena.player, enemies, playTime)) {
+          VFX.addShake(0.25);
+          if (arena.player.hero.id === 'liwei') {
+            VFX.qiPush(arena.player.group.position, arena.player.group.rotation.y);
+          }
+        }
       }
     }
   });

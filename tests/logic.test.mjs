@@ -391,3 +391,242 @@ test('shouldDowngradeQuality: dispara solo con >=120 frames y media >33 ms', () 
   assert.equal(Logic.shouldDowngradeQuality(new Array(120).fill(33)), false);
   assert.equal(Logic.shouldDowngradeQuality(new Array(120).fill(34)), true);
 });
+
+/* ---------- Li Wei (Task 1): héroe monje + especial Palma de Qi ----------
+   Los módulos ES del juego importan 'three' (devDependency exacta 0.160.0,
+   la misma versión fijada en el import map del CDN). `window` se aliasa a
+   globalThis para replicar el navegador (window.Logic, eventos combat:hit). */
+
+globalThis.window = globalThis;
+const THREE = await import('three');
+const { HEROES } = await import('../js/heroes.js');
+const { Combat } = await import('../js/combat.js');
+const { Enemies } = await import('../js/enemies.js');
+const { VFX } = await import('../js/vfx.js');
+
+function liweiHero() {
+  return HEROES.find((h) => h.id === 'liwei');
+}
+
+/** Jugador mínimo compatible con Combat.trySpecial (sin escena real). */
+function mockPlayer(hero, opts = {}) {
+  const group = new THREE.Group();
+  group.rotation.y = opts.facing || 0;
+  return {
+    hero,
+    group,
+    alive: true,
+    specialCooldownUntil: 0,
+    arenaRadius: opts.arenaRadius != null ? opts.arenaRadius : 38,
+    damageMult: 1,
+  };
+}
+
+/** Enemigo mínimo compatible con Combat (interfaz Enemy de enemies.js). */
+function mockEnemy(x, z, hp = 100) {
+  const group = new THREE.Group();
+  group.position.set(x, 0, z);
+  return {
+    group,
+    hp,
+    maxHp: hp,
+    alive: true,
+    type: 'ronin',
+    attackCooldownUntil: 0,
+    windupUntil: 0,
+    pendingDamage: 0,
+    stunnedUntil: 0,
+    takeDamage(n) {
+      this.hp = Math.max(0, this.hp - Math.max(0, Number(n) || 0));
+      if (this.hp <= 0) {
+        this.alive = false;
+        this.group.visible = false;
+      }
+    },
+  };
+}
+
+test('Li Wei hero exists with correct structure', () => {
+  const liwei = liweiHero();
+  assert.ok(liwei, 'liwei debe existir en HEROES');
+  assert.equal(liwei.name, 'Li Wei');
+  assert.equal(liwei.theme, 'Artes Marciales');
+  assert.equal(liwei.weapon, 'Báculo');
+  for (const key of ['hp', 'speed', 'damage', 'range', 'comboWindow', 'fuerza', 'velocidad', 'defensa']) {
+    assert.equal(typeof liwei.stats[key], 'number', `stats.${key} debe ser numérico`);
+    assert.ok(Number.isFinite(liwei.stats[key]), `stats.${key} finito`);
+  }
+  assert.equal(liwei.special.name, 'Palma de Qi');
+  assert.equal(typeof liwei.special.cooldown, 'number');
+  assert.match(liwei.special.desc, /empuje/i);
+  assert.equal(typeof liwei.builder, 'function');
+});
+
+test('Li Wei builder returns valid THREE.Group with shadows', () => {
+  const group = liweiHero().builder();
+  assert.ok(group instanceof THREE.Group);
+  assert.equal(group.name, 'hero:liwei');
+  let meshes = 0;
+  group.traverse((n) => {
+    if (n.isMesh) {
+      meshes += 1;
+      assert.equal(n.castShadow, true, 'castShadow en todas las mallas');
+      assert.equal(n.receiveShadow, true, 'receiveShadow en todas las mallas');
+    }
+  });
+  assert.ok(meshes > 0, 'el builder debe producir mallas');
+});
+
+test('Li Wei builder respeta el presupuesto de 25k triángulos', () => {
+  const group = liweiHero().builder();
+  let tris = 0;
+  group.traverse((n) => {
+    if (n.isMesh && n.geometry) {
+      const g = n.geometry;
+      tris += g.index ? g.index.count / 3 : ((g.getAttribute('position') || {}).count || 0) / 3;
+    }
+  });
+  assert.ok(tris > 0 && tris <= 25000, `triángulos=${tris} debe estar en (0, 25000]`);
+});
+
+test('Palma de Qi: cono frontal — 25 daño, empuje 6 m, stun 0.8 s, cooldown 9 s', () => {
+  const player = mockPlayer(liweiHero());
+  const enemy = mockEnemy(0, 3); // 3 m al frente (+Z con yaw 0)
+  const ok = Combat.trySpecial(player, [enemy], 10);
+  assert.equal(ok, true);
+  assert.equal(enemy.hp, 75, '25 de daño');
+  assert.ok(Math.abs(enemy.group.position.z - 9) < 1e-6, 'empujado 6 m (3 → 9)');
+  assert.equal(enemy.stunnedUntil, 10.8, 'stun de 0.8 s');
+  assert.equal(player.specialCooldownUntil, 19, 'cooldown de 9 s');
+});
+
+test('Palma de Qi: respeta el cono de 120° (±60°) y no golpea la retaguardia', () => {
+  const at = (deg, dist) => {
+    const a = (deg * Math.PI) / 180;
+    return mockEnemy(Math.sin(a) * dist, Math.cos(a) * dist);
+  };
+  const inside = [at(0, 3), at(55, 3), at(-55, 3)];
+  const outside = [at(70, 3), at(-70, 3), at(180, 2)];
+  const player = mockPlayer(liweiHero());
+  Combat.trySpecial(player, [...inside, ...outside], 0);
+  for (const e of inside) assert.equal(e.hp, 75, 'dentro del cono recibe 25');
+  for (const e of outside) assert.equal(e.hp, 100, 'fuera del cono queda intacto');
+});
+
+test('Palma de Qi: alcance máximo 4 m', () => {
+  const player = mockPlayer(liweiHero());
+  const near = mockEnemy(0, 3.9);
+  const far = mockEnemy(0, 4.1);
+  Combat.trySpecial(player, [near, far], 0);
+  assert.equal(near.hp, 75, 'a 3.9 m alcanza');
+  assert.equal(far.hp, 100, 'a 4.1 m no alcanza');
+});
+
+test('Palma de Qi: empuje limitado al borde de la arena', () => {
+  const player = mockPlayer(liweiHero(), { arenaRadius: 6 });
+  const enemy = mockEnemy(0, 3.5); // dentro del cono (≤ 4 m)
+  Combat.trySpecial(player, [enemy], 0);
+  // 3.5 + 6 = 9.5 → clamp a arenaRadius - 0.7 = 5.3 (mismo criterio que Goro)
+  assert.ok(Math.abs(enemy.group.position.z - 5.3) < 1e-6, `z=${enemy.group.position.z}`);
+});
+
+test('Palma de Qi: cooldown y jugador muerto bloquean el especial', () => {
+  const player = mockPlayer(liweiHero());
+  const e1 = mockEnemy(0, 3);
+  assert.equal(Combat.trySpecial(player, [e1], 10), true);
+  const e2 = mockEnemy(0, 3);
+  assert.equal(Combat.trySpecial(player, [e2], 15), false, 'en cooldown no ejecuta');
+  assert.equal(e2.hp, 100);
+  assert.equal(Combat.trySpecial(player, [e2], 19), true, 'listo tras 9 s');
+  assert.equal(e2.hp, 75);
+  const dead = mockPlayer(liweiHero());
+  dead.alive = false;
+  assert.equal(Combat.trySpecial(dead, [mockEnemy(0, 3)], 30), false);
+});
+
+test('Palma de Qi: cancela el windup enemigo y retrasa su próximo ataque', () => {
+  const player = mockPlayer(liweiHero());
+  const enemy = mockEnemy(0, 2);
+  enemy.windupUntil = 5;
+  enemy.pendingDamage = 12;
+  enemy.attackCooldownUntil = 0;
+  Combat.trySpecial(player, [enemy], 4);
+  assert.equal(enemy.windupUntil, 0, 'windup cancelado');
+  assert.equal(enemy.pendingDamage, 0, 'daño pendiente anulado');
+  assert.ok(enemy.attackCooldownUntil >= 4.8, 'no puede atacar durante el stun');
+});
+
+test('Palma de Qi: el daño escala con damageMult del jugador', () => {
+  const player = mockPlayer(liweiHero());
+  player.damageMult = 2;
+  const enemy = mockEnemy(0, 3);
+  Combat.trySpecial(player, [enemy], 0);
+  assert.equal(enemy.hp, 50, '25 × 2 = 50');
+});
+
+test('Enemies: el stun de qi enraíza al enemigo 0.8 s y luego reanuda la IA', () => {
+  const scene = new THREE.Scene();
+  const map = { spawnPoints: [new THREE.Vector3(6, 0, 6)], radius: 38 };
+  const enemy = Enemies.spawn('bandido', 1, map, scene);
+  enemy.group.position.set(0, 0, 3); // dentro del cono (≤ 4 m)
+  const player = mockPlayer(liweiHero());
+  Combat.trySpecial(player, [enemy], 2);
+  assert.equal(enemy.stunnedUntil, 2.8);
+  const z0 = enemy.group.position.z; // tras el empuje: 9
+  // Durante el stun no persigue ni entra en windup
+  enemy.update(0.05, { x: 0, z: 0 }, 2.4, player);
+  assert.equal(enemy.group.position.z, z0, 'enraizado durante el stun');
+  assert.equal(enemy.windupUntil, 0);
+  // Expirado el stun, vuelve a perseguir al jugador
+  enemy.update(0.05, { x: 0, z: 0 }, 3.0, player);
+  assert.ok(enemy.group.position.z < z0, 'reanuda la persecución tras el stun');
+});
+
+test('VFX.qiPush: onda en cono que expande, se desvanece y se retira', () => {
+  const added = [];
+  const scene = {
+    add: (o) => added.push(o),
+    remove: (o) => { const i = added.indexOf(o); if (i >= 0) added.splice(i, 1); },
+  };
+  VFX.init(scene);
+  VFX.qiPush({ x: 1, z: 2 }, 0.7);
+  assert.equal(added.length, 1, 'añade una onda a la escena');
+  const wave = added[0];
+  assert.ok(wave.isMesh);
+  assert.equal(wave.rotation.y, 0.7, 'orientada al frente del jugador');
+  assert.equal(wave.position.x, 1);
+  assert.equal(wave.position.z, 2);
+  const s0 = wave.scale.x;
+  const o0 = wave.material.opacity;
+  VFX.update(0.1, 1);
+  assert.ok(wave.scale.x > s0, 'la onda expande');
+  assert.ok(wave.material.opacity < o0, 'la onda se desvanece');
+  VFX.update(1, 2); // vida superada
+  assert.equal(added.length, 0, 'retirada de la escena al expirar');
+  VFX.clearTransient();
+});
+
+test('Regresión: Tajo Giratorio de Goro sigue siendo 360° con empuje 2.5 m', () => {
+  const goro = HEROES.find((h) => h.id === 'goro');
+  const player = mockPlayer(goro);
+  const behind = mockEnemy(0, -2);
+  const front = mockEnemy(0, 2);
+  Combat.trySpecial(player, [behind, front], 0);
+  assert.equal(behind.hp, 50, '50 de daño también detrás');
+  assert.equal(front.hp, 50);
+  assert.ok(Math.abs(behind.group.position.z - -4.5) < 1e-6, 'empuje radial 2.5 m');
+  assert.ok(Math.abs(front.group.position.z - 4.5) < 1e-6);
+  assert.equal(behind.stunnedUntil, 0, 'Goro no aturde');
+});
+
+test('Regresión: Desenvaine Relámpago de Akane sigue siendo línea de 8 m', () => {
+  const akane = HEROES.find((h) => h.id === 'akane');
+  const player = mockPlayer(akane);
+  const inLine = mockEnemy(0.5, 7);
+  const side = mockEnemy(3, 3);
+  const far = mockEnemy(0, 9);
+  Combat.trySpecial(player, [inLine, side, far], 0);
+  assert.equal(inLine.hp, 40, '60 de daño en la línea');
+  assert.equal(side.hp, 100, 'fuera del grosor de línea');
+  assert.equal(far.hp, 100, 'más allá de 8 m');
+});

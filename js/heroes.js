@@ -1,8 +1,8 @@
 /* ============================================================
-   heroes.js — Héroes jugables: Akane, Goro y Tsuki
+   heroes.js — Héroes jugables: Akane, Goro, Tsuki y Li Wei
 
    Interfaz pública:
-     HEROES            — array con los 3 héroes completos:
+     HEROES            — array con los 4 héroes completos:
                          { id, name, theme, weapon, story, epithet, desc,
                            kanji, stats: { hp, speed, damage, range,
                                            comboWindow, fuerza, velocidad,
@@ -13,6 +13,7 @@
      buildAkane()      — THREE.Group procedural (~1.8 m), castShadow
      buildGoro()       — idem, más ancho, armadura azul/acero
      buildTsuki()      — conejo samurái procedural con armadura jade
+     buildLiWei()      — monje de Shaolin procedural con túnica naranja y báculo
 
    Arma: si existe assets/props/katana.glb se carga vía Assets.loadGLB
    (que nunca rechaza: cae a la katana/odachi procedural) y sustituye
@@ -429,6 +430,77 @@ function buildTsuki() {
   return g;
 }
 
+/* ---------- Li Wei: Monje de Shaolin, báculo ---------- */
+function buildLiWei() {
+  const g = new THREE.Group();
+  g.name = 'hero:liwei';
+
+  const C = {
+    robe: '#c85c2a',      // naranja monje
+    robeDark: '#8b3e1f',
+    black: '#1a1a1a',
+    gold: '#d4af37',
+    skin: '#d9a97c',
+    wood: '#8b6914',      // báculo madera
+    woodDark: '#5d4510',
+  };
+
+  // Piernas: túnica suelta + sandalias
+  g.add(buildLegs(0.76, 0.095, C.robeDark, '#7a6544'));
+
+  // Torso: túnica naranja con faja negra
+  const torsoY = 1.1;
+  g.add(buildTorso(C.robe, 0.24, 0.3, 0.64, torsoY));
+  const sash = mesh(new THREE.CylinderGeometry(0.28, 0.29, 0.1, 12), C.black, { roughness: 0.7 });
+  sash.position.y = 0.8;
+  g.add(sash);
+
+  // Hombreras simples (mangas anchas)
+  [-1, 1].forEach((side) => {
+    const sleeve = mesh(new THREE.CylinderGeometry(0.085, 0.1, 0.36, 8), C.robe, { roughness: 0.65 });
+    sleeve.position.set(side * 0.32, 1.18, 0);
+    sleeve.rotation.z = side * 0.25;
+    const fore = mesh(new THREE.CylinderGeometry(0.055, 0.065, 0.3, 8), C.skin, { roughness: 0.65 });
+    fore.position.set(side * 0.4, 0.88, 0.05);
+    fore.rotation.z = side * 0.12;
+    g.add(sleeve, fore);
+  });
+
+  // Cabeza: rapado + cuentas de oración (mala sobre el pecho).
+  // Nota: el brief ubicaba el anillo en y=1.58/r=0.12, que queda ENTERAMENTE
+  // dentro de la cabeza (r=0.165 en y=1.52) y era invisible; se apoya sobre
+  // la túnica (r torso ≈ 0.2475 en y=1.34) para que las cuentas se vean.
+  g.add(buildHead(C.skin, 1.52, 0.165));
+  const beads = new THREE.Group();
+  for (let i = 0; i < 12; i++) {
+    const bead = mesh(new THREE.SphereGeometry(0.018, 8, 6), '#2a2a2a', { roughness: 0.3 });
+    const angle = (i / 12) * Math.PI * 2;
+    bead.position.set(Math.sin(angle) * 0.265, 1.34, Math.cos(angle) * 0.265);
+    beads.add(bead);
+  }
+  g.add(beads);
+
+  // Báculo en mano derecha (más largo que katana). El pivote nace con la
+  // katana procedural; se libera y se sustituye por el báculo (sin GLB:
+  // attachWeaponGLB no se llama aquí para no convertir el báculo en katana).
+  const weapon = createWeaponPivot(1.6, 0.45, 1.0, 0.08, -0.55);
+  const holder = weapon.getObjectByName('weapon');
+  if (holder) {
+    Assets.disposeObject(holder);
+    holder.clear();
+    const staff = mesh(new THREE.CylinderGeometry(0.035, 0.04, 1.6, 10), C.wood, { roughness: 0.6, metalness: 0.1 });
+    staff.position.y = 0.8;
+    const tip = mesh(new THREE.ConeGeometry(0.045, 0.12, 8), C.woodDark, { roughness: 0.5, metalness: 0.15 });
+    tip.position.y = 1.66;
+    holder.add(staff, tip);
+    holder.userData.weaponLength = 1.6;
+  }
+  g.add(weapon);
+
+  g.traverse((n) => { if (n.isMesh) { n.castShadow = true; n.receiveShadow = true; } });
+  return g;
+}
+
 /* ---------- HEROES ---------- */
 
 const HEROES = [
@@ -486,9 +558,27 @@ const HEROES = [
     colors: { primary: '#32665a', secondary: '#262923', accent: '#d4af37', skin: '#e5ddc9' },
     builder: buildTsuki,
   },
+  {
+    id: 'liwei',
+    name: 'Li Wei',
+    theme: 'Artes Marciales',
+    weapon: 'Báculo',
+    epithet: 'El Monje Caído',
+    desc: 'Báculo largo y qi fluyente. Controla el espacio con empujes y barridos amplios.',
+    kanji: '僧',
+    story: 'Monje de Shaolin caído en desgracia tras negarse a ejecutar una orden injusta. Busca al verdadero enemigo que corrompió a su maestro. Su báculo no mata, pero su qi rompe líneas enteras.',
+    stats: { hp: 110, speed: 5.8, damage: 20, range: 2.8, comboWindow: 0.6, fuerza: 75, velocidad: 70, defensa: 65 },
+    special: {
+      name: 'Palma de Qi',
+      cooldown: 9,
+      desc: 'Empuje de qi en cono 120°: empuja y aturde enemigos a 4 m',
+    },
+    colors: { primary: '#c85c2a', secondary: '#1a1a1a', accent: '#d4af37', skin: '#d9a97c' },
+    builder: buildLiWei,
+  },
 ];
 
-export { HEROES, buildAkane, buildGoro, buildTsuki };
+export { HEROES, buildAkane, buildGoro, buildTsuki, buildLiWei };
 export default HEROES;
 
 // Acceso global de sólo lectura para depuración.

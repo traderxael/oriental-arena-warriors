@@ -85,31 +85,41 @@ function fetchGLTFOnce(path, timeoutMs) {
     }, timeoutMs);
 
     const loader = new GLTFLoader();
-    loader.load(
-      path,
-      (gltf) => {
-        const model = gltf && gltf.scene ? gltf.scene : new THREE.Group();
-        model.name = model.name || path;
-        markSharedSubtree(model);
-        const animations = gltf && Array.isArray(gltf.animations) ? gltf.animations : [];
-        console.info(`Assets: GLB cargado: "${path}" (${animations.length} clips).`);
-        finish({ ok: true, scene: model, animations }, null);
-      },
-      (ev) => {
-        // El reloj cubre solo la descarga: con la CPU saturada el parseo puede
-        // superar el timeout y provocaría fallbacks falsos con el GLB ya en memoria.
-        if (ev && ev.total > 0 && ev.loaded >= ev.total) clearTimeout(timer);
-      },
-      (error) => {
-        const reason = error && (error.message || error.type || error.status)
-          ? `${error.message || error.type || error.status}`
-          : 'error desconocido';
-        finish(
-          { ok: false, scene: null, animations: [] },
-          `Assets: no se pudo cargar el GLB "${path}" (${reason}). Usando fallback procedural.`
-        );
-      }
-    );
+    // loader.load puede lanzar de forma síncrona fuera del navegador (p. ej.
+    // en los tests de Node, donde la URL relativa es inválida para Request).
+    // El contrato "nunca rechaza" se cubre también aquí: cae al fallback.
+    try {
+      loader.load(
+        path,
+        (gltf) => {
+          const model = gltf && gltf.scene ? gltf.scene : new THREE.Group();
+          model.name = model.name || path;
+          markSharedSubtree(model);
+          const animations = gltf && Array.isArray(gltf.animations) ? gltf.animations : [];
+          console.info(`Assets: GLB cargado: "${path}" (${animations.length} clips).`);
+          finish({ ok: true, scene: model, animations }, null);
+        },
+        (ev) => {
+          // El reloj cubre solo la descarga: con la CPU saturada el parseo puede
+          // superar el timeout y provocaría fallbacks falsos con el GLB ya en memoria.
+          if (ev && ev.total > 0 && ev.loaded >= ev.total) clearTimeout(timer);
+        },
+        (error) => {
+          const reason = error && (error.message || error.type || error.status)
+            ? `${error.message || error.type || error.status}`
+            : 'error desconocido';
+          finish(
+            { ok: false, scene: null, animations: [] },
+            `Assets: no se pudo cargar el GLB "${path}" (${reason}). Usando fallback procedural.`
+          );
+        }
+      );
+    } catch (err) {
+      finish(
+        { ok: false, scene: null, animations: [] },
+        `Assets: no se pudo iniciar la carga del GLB "${path}" (${err && err.message ? err.message : err}). Usando fallback procedural.`
+      );
+    }
   });
 
   gltfCache.set(path, pending);

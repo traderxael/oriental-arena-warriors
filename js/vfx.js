@@ -6,6 +6,8 @@
      VFX.setPetals(n)         — reconstruye el Points de pétalos (1 draw call)
      VFX.update(dt, t)        — deriva de pétalos + fade del trail
      VFX.dashTrail(pos, dir)  — estela aditiva de 6 sprites (0.25 s)
+     VFX.qiPush(pos, facing)  — onda de qi en cono de 120° (Palma de Qi):
+                                sector que expande hasta 4 m y se desvanece
      VFX.addShake(amount)     — acumula sacudida de cámara (tope 0.6)
      VFX.applyShake(cam, dt)  — offset decayente; llamar tras updateCamera
      VFX.clearTransient()     — limpia trail y shake al salir de partida
@@ -93,6 +95,13 @@ function trailTexture() {
 
 let sharedTrailTex = null;
 
+/* ---------- Onda de qi (Palma de Qi de Li Wei) ---------- */
+const QI_PUSH_LIFE = 0.4;                 // s
+const QI_PUSH_RANGE = 4;                  // m (igual que Combat.LIWEI_PUSH_RANGE)
+const QI_PUSH_ARC = (120 * Math.PI) / 180; // cono de 120°
+let qiPushGeo = null;                     // sector compartido en el plano XZ
+const qiWaves = [];
+
 const VFX = {
   init(scene) {
     sceneRef = scene;
@@ -131,6 +140,19 @@ const VFX = {
       s.sprite.material.opacity = 0.7 * (1 - p);
       s.sprite.scale.setScalar(s.size * (1 + p * 0.8));
     }
+    for (let i = qiWaves.length - 1; i >= 0; i -= 1) {
+      const w = qiWaves[i];
+      w.age += dt;
+      const p = w.age / w.life;
+      if (p >= 1) {
+        sceneRef.remove(w.mesh);
+        w.mesh.material.dispose(); // la geometría es compartida: no se libera
+        qiWaves.splice(i, 1);
+        continue;
+      }
+      w.mesh.scale.setScalar(0.5 + p * (QI_PUSH_RANGE - 0.5));
+      w.mesh.material.opacity = 0.85 * (1 - p);
+    }
   },
   dashTrail(pos, dir) {
     if (!sceneRef) return;
@@ -156,6 +178,32 @@ const VFX = {
       trail.push({ sprite, age: 0, life: 0.25, size });
     }
   },
+  qiPush(pos, facing) {
+    if (!sceneRef || !pos) return;
+    if (!qiPushGeo) {
+      // Sector de 120° centrado en +Z (forward del jugador) sobre el plano XZ:
+      // CircleGeometry nace en XY centrado en +Y; rotateX(-π/2) lo lleva a -Z
+      // y rotateY(π) lo orienta a +Z.
+      qiPushGeo = new THREE.CircleGeometry(1, 24, Math.PI / 2 - QI_PUSH_ARC / 2, QI_PUSH_ARC);
+      qiPushGeo.rotateX(-Math.PI / 2);
+      qiPushGeo.rotateY(Math.PI);
+      qiPushGeo.userData = { shared: true };
+    }
+    const mat = new THREE.MeshBasicMaterial({
+      color: '#ffcf7a',
+      transparent: true,
+      opacity: 0.85,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+    });
+    const wave = new THREE.Mesh(qiPushGeo, mat);
+    wave.position.set(pos.x, 0.06, pos.z);
+    wave.rotation.y = Number(facing) || 0;
+    wave.scale.setScalar(0.5);
+    sceneRef.add(wave);
+    qiWaves.push({ mesh: wave, age: 0, life: QI_PUSH_LIFE });
+  },
   addShake(amount) {
     shake = Math.min(0.6, shake + Math.max(0, Number(amount) || 0));
   },
@@ -172,6 +220,11 @@ const VFX = {
       s.sprite.material.dispose();
     }
     trail.length = 0;
+    for (const w of qiWaves) {
+      sceneRef && sceneRef.remove(w.mesh);
+      w.mesh.material.dispose();
+    }
+    qiWaves.length = 0;
     shake = 0;
   },
 };
