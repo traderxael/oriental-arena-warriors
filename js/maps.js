@@ -314,12 +314,15 @@ function addSharedLighting(scene, root, renderer, theme) {
   return { sun, environment };
 }
 
-function loadProp(root, path, fallbackBuilder, x, z, targetHeight) {
+function loadProp(root, path, fallbackBuilder, x, z, targetHeight, castShadow = true) {
   Assets.loadGLB(path, fallbackBuilder).then((obj) => {
     if (root.userData.mapDisposed) {
       Assets.disposeObject(obj);
       return;
     }
+    // Props de borde fuera del shadow pass: su sombra apenas se percibe y
+    // el pass de sombras duplica sus triángulos en calidad Alta.
+    if (!castShadow) obj.traverse((n) => { if (n.isMesh) n.castShadow = false; });
     root.add(placeOnGround(obj, x, z, targetHeight));
   });
 }
@@ -535,6 +538,7 @@ const Maps = {
       if (w > 0.001) arch.scale.setScalar(7.4 / w);
       arch.position.set(0, 5.7, RADIUS - 0.6);
       arch.rotation.y = Math.PI;
+      arch.traverse((n) => { if (n.isMesh) n.castShadow = false; });
       root.add(arch);
     }).catch(() => {
       // loadGLB nunca rechaza; defensa en profundidad
@@ -542,6 +546,7 @@ const Maps = {
       const arch = buildProceduralArch();
       arch.position.set(0, 5.7, RADIUS - 0.6);
       arch.rotation.y = Math.PI;
+      arch.traverse((n) => { if (n.isMesh) n.castShadow = false; });
       root.add(arch);
     });
 
@@ -554,7 +559,7 @@ const Maps = {
       const phase = i * 2.13;
 
       // Poste/peana: GLB si carga, fallback procedural si no
-      loadProp(root, 'assets/props/torch.glb', buildProceduralTorch, x, z, 2.9);
+      loadProp(root, 'assets/props/torch.glb', buildProceduralTorch, x, z, 2.9, false);
 
       // Llama: cono animado + PointLight (siempre procedural)
       const flame = new THREE.Mesh(
@@ -590,7 +595,7 @@ const Maps = {
         const x = 36 * Math.sin(ja);
         const z = 36 * Math.cos(ja);
         obstacles.push({ x, z, r: 0.8 });
-        loadProp(root, 'assets/props/column.glb', buildProceduralColumn, x, z, 5.2);
+        loadProp(root, 'assets/props/column.glb', buildProceduralColumn, x, z, 5.2, false);
       });
     });
 
