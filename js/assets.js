@@ -10,8 +10,9 @@
      Assets.clearCache()
 
    Garantías:
-   - NUNCA rechaza: en error del loader o por timeout (8 s por defecto)
-     loguea un console.warn descriptivo y resuelve con fallbackBuilder().
+   - NUNCA rechaza: en error del loader o si la descarga agota el timeout
+     (8 s por defecto; el parseo en CPU no cuenta) loguea un console.warn
+     descriptivo y resuelve con fallbackBuilder().
    - Caché de una sola petición de red por ruta: props repetidos y
      personajes comparten geometrías, materiales base y texturas (marcados
      con `userData.shared = true` para que `disposeObject` nunca destruya
@@ -94,7 +95,11 @@ function fetchGLTFOnce(path, timeoutMs) {
         console.info(`Assets: GLB cargado: "${path}" (${animations.length} clips).`);
         finish({ ok: true, scene: model, animations }, null);
       },
-      undefined,
+      (ev) => {
+        // El reloj cubre solo la descarga: con la CPU saturada el parseo puede
+        // superar el timeout y provocaría fallbacks falsos con el GLB ya en memoria.
+        if (ev && ev.total > 0 && ev.loaded >= ev.total) clearTimeout(timer);
+      },
       (error) => {
         const reason = error && (error.message || error.type || error.status)
           ? `${error.message || error.type || error.status}`

@@ -49,12 +49,14 @@ try {
   await page.evaluate(() => {
     window.__arena.renderer.setSize(160, 90, false);
   });
+  // Margen amplio: decodificar 4 GLBs + 25 clones de esqueleto con SwiftShader
+  // y CPU compartida puede superar los 25 s sin que haya ningún defecto real.
   await page.waitForFunction(
     () => window.__perf && window.__enemies && window.__enemies.length === 25 &&
           window.__enemies.every((e) => e.rig && !e.rig.isFallback) &&
           window.__player && window.__player.rig && !window.__player.rig.isFallback,
     null,
-    { timeout: 25000 }
+    { timeout: 45000 }
   );
   await page.evaluate(() => {
     window.__arena.renderer.setPixelRatio(1);
