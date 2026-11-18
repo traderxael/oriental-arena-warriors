@@ -1,8 +1,8 @@
 /* ============================================================
-   heroes.js — Héroes jugables: Akane, Goro, Tsuki y Li Wei
+   heroes.js — Héroes jugables: Akane, Goro, Tsuki, Li Wei y Mei
 
    Interfaz pública:
-     HEROES            — array con los 4 héroes completos:
+     HEROES            — array con los 5 héroes completos:
                          { id, name, theme, weapon, story, epithet, desc,
                            kanji, stats: { hp, speed, damage, range,
                                            comboWindow, fuerza, velocidad,
@@ -14,6 +14,7 @@
      buildGoro()       — idem, más ancho, armadura azul/acero
      buildTsuki()      — conejo samurái procedural con armadura jade
      buildLiWei()      — monje de Shaolin procedural con túnica naranja y báculo
+    buildMei()        — luchadora de wushu procedural con espadas de mariposa duales
 
    Arma: si existe assets/props/katana.glb se carga vía Assets.loadGLB
    (que nunca rechaza: cae a la katana/odachi procedural) y sustituye
@@ -501,6 +502,111 @@ function buildLiWei() {
   return g;
 }
 
+/* ---------- Mei: Wushu callejera, espadas de mariposa dobles ---------- */
+
+/**
+ * Espada de mariposa procedural (hoja ancha y corta + guarda en D).
+ * Empuñadura centrada en el origen del pivote; la hoja se proyecta hacia +Y.
+ * Sustituye a la katana del fallback (mismo patrón que el báculo de Li Wei).
+ */
+function buildButterflySword() {
+  const g = new THREE.Group();
+  const steel = '#c8c8d0';
+  const steelDark = '#9a9aa2';
+  const gold = '#d4af37';
+  // Hoja ancha y corta con lomo más oscuro y punta biselada
+  const blade = mesh(new THREE.BoxGeometry(0.085, 0.38, 0.013), steel, { roughness: 0.3, metalness: 0.85 });
+  blade.position.y = 0.27;
+  const spine = mesh(new THREE.BoxGeometry(0.028, 0.38, 0.017), steelDark, { roughness: 0.4, metalness: 0.8 });
+  spine.position.set(0.03, 0.27, 0);
+  const tip = mesh(new THREE.ConeGeometry(0.05, 0.09, 4), steel, { roughness: 0.3, metalness: 0.85 });
+  tip.scale.z = 0.3;
+  tip.position.y = 0.505;
+  // Guarda en D (medio aro que envuelve la mano) + crossbar
+  const guard = mesh(new THREE.TorusGeometry(0.065, 0.011, 6, 12, Math.PI), gold, { roughness: 0.35, metalness: 0.75 });
+  guard.rotation.x = Math.PI / 2;
+  guard.position.y = 0.075;
+  const crossbar = mesh(new THREE.BoxGeometry(0.13, 0.018, 0.02), steelDark, { roughness: 0.4, metalness: 0.7 });
+  crossbar.position.y = 0.075;
+  // Empuñadura y pomo
+  const grip = mesh(new THREE.CylinderGeometry(0.02, 0.024, 0.15, 8), '#241a12', { roughness: 0.75 });
+  const pommel = mesh(new THREE.CylinderGeometry(0.026, 0.026, 0.02, 8), gold, { roughness: 0.35, metalness: 0.75 });
+  pommel.position.y = -0.08;
+  g.add(blade, spine, tip, guard, crossbar, grip, pommel);
+  return g;
+}
+
+function buildMei() {
+  const g = new THREE.Group();
+  g.name = 'hero:mei';
+
+  const C = {
+    silk: '#e84d8a',      // rosa seda
+    silkDark: '#a02d5c',
+    gold: '#d4af37',
+    black: '#1a1a1a',
+    skin: '#e8b187',
+    steel: '#c8c8d0',
+  };
+
+  // Piernas: pantalones anchos + botas ligeras
+  g.add(buildLegs(0.72, 0.085, C.silkDark, '#3a2a2a'));
+
+  // Torso: chaqueta corta rosa con bordados dorados
+  const torsoY = 1.06;
+  g.add(buildTorso(C.silk, 0.21, 0.27, 0.58, torsoY));
+  const embroidery = mesh(new THREE.BoxGeometry(0.32, 0.04, 0.06), C.gold, { roughness: 0.3, metalness: 0.6 });
+  embroidery.position.set(0, torsoY + 0.02, 0.24);
+  g.add(embroidery);
+  const obi = mesh(new THREE.CylinderGeometry(0.26, 0.27, 0.08, 12), C.gold, { roughness: 0.4, metalness: 0.5 });
+  obi.position.y = 0.78;
+  g.add(obi);
+
+  // Brazos: mangas anchas flotantes
+  [-1, 1].forEach((side) => {
+    const sleeve = mesh(new THREE.CylinderGeometry(0.08, 0.1, 0.32, 8), C.silk, { roughness: 0.6 });
+    sleeve.position.set(side * 0.3, 1.16, 0);
+    sleeve.rotation.z = side * 0.3;
+    const fore = mesh(new THREE.CylinderGeometry(0.05, 0.058, 0.28, 8), C.skin, { roughness: 0.65 });
+    fore.position.set(side * 0.38, 0.88, 0.04);
+    fore.rotation.z = side * 0.15;
+    g.add(sleeve, fore);
+  });
+
+  // Cabeza: coleta alta + horquillas
+  g.add(buildHead(C.skin, 1.48, 0.155));
+  const ponytail = mesh(new THREE.CylinderGeometry(0.04, 0.02, 0.35, 8), C.black, { roughness: 0.4 });
+  ponytail.position.set(0, 1.58, -0.08);
+  ponytail.rotation.x = 0.15;
+  g.add(ponytail);
+  // Horquillas doradas
+  [-1, 1].forEach((side) => {
+    const pin = mesh(new THREE.CylinderGeometry(0.006, 0.006, 0.08, 6), C.gold, { roughness: 0.2, metalness: 0.8 });
+    pin.position.set(side * 0.08, 1.52, 0.12);
+    pin.rotation.x = -0.2;
+    g.add(pin);
+  });
+
+  // DOS espadas de mariposa (pivotes izquierdo + derecho). El pivote nace
+  // con la katana procedural; se libera y se sustituye por la espada de
+  // mariposa (sin GLB: attachWeaponGLB sólo busca 'weapon' y no se llama
+  // aquí para no cargar assets en un héroe de armas duales).
+  const weaponL = createWeaponPivot(0.65, -0.38, 0.9, 0.06, 0.55);
+  weaponL.name = 'weaponL';
+  const weaponR = createWeaponPivot(0.65, 0.38, 0.9, 0.06, -0.55);
+  weaponR.name = 'weaponR';
+  for (const holder of [weaponL, weaponR]) {
+    Assets.disposeObject(holder);
+    holder.clear();
+    holder.add(buildButterflySword());
+    holder.userData.weaponLength = 0.65;
+  }
+  g.add(weaponL, weaponR);
+
+  g.traverse((n) => { if (n.isMesh) { n.castShadow = true; n.receiveShadow = true; } });
+  return g;
+}
+
 /* ---------- HEROES ---------- */
 
 const HEROES = [
@@ -576,9 +682,27 @@ const HEROES = [
     colors: { primary: '#c85c2a', secondary: '#1a1a1a', accent: '#d4af37', skin: '#d9a97c' },
     builder: buildLiWei,
   },
+  {
+    id: 'mei',
+    name: 'Mei',
+    theme: 'Artes Marciales',
+    weapon: 'Espadas de mariposa',
+    epithet: 'La Bailarina del Viento',
+    desc: 'Dual wielding aéreo: combos de tres saltos, daño por golpe bajo pero velocidad extrema.',
+    kanji: '舞',
+    story: 'Jongladora y luchadora de wushu callejera, Mei pelea por proteger su distrito de las bandas. Sus espadas de mariposa giran como alas; no busca la muerte, solo el espacio para que los suyos respiren.',
+    stats: { hp: 90, speed: 7.2, damage: 14, range: 2.2, comboWindow: 0.48, fuerza: 55, velocidad: 98, defensa: 45 },
+    special: {
+      name: 'Salto del Fénix',
+      cooldown: 10,
+      desc: 'Triple salto con puntapié giratorio: 3 golpes aéreos en 1.8 s, inmune a derribo',
+    },
+    colors: { primary: '#e84d8a', secondary: '#1a1a1a', accent: '#d4af37', skin: '#e8b187' },
+    builder: buildMei,
+  },
 ];
 
-export { HEROES, buildAkane, buildGoro, buildTsuki, buildLiWei };
+export { HEROES, buildAkane, buildGoro, buildTsuki, buildLiWei, buildMei };
 export default HEROES;
 
 // Acceso global de sólo lectura para depuración.

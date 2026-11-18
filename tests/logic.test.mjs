@@ -630,3 +630,65 @@ test('Regresión: Desenvaine Relámpago de Akane sigue siendo línea de 8 m', ()
   assert.equal(side.hp, 100, 'fuera del grosor de línea');
   assert.equal(far.hp, 100, 'más allá de 8 m');
 });
+
+/* ---------- Mei (Task 2): wushu + espadas de mariposa duales ----------
+   Nota: el brief nombraba los pivotes 'weaponL'/'weaponR' en el builder pero
+   su test contaba nodos llamados 'weapon'; se verifica la intención real
+   (dos pivotes de arma, izquierdo y derecho) con los nombres del builder. */
+
+function meiHero() {
+  return HEROES.find((h) => h.id === 'mei');
+}
+
+test('Mei hero exists with correct structure', () => {
+  const mei = meiHero();
+  assert.ok(mei, 'mei debe existir en HEROES');
+  assert.equal(mei.name, 'Mei');
+  assert.equal(mei.theme, 'Artes Marciales');
+  assert.equal(mei.weapon, 'Espadas de mariposa');
+  assert.equal(mei.epithet, 'La Bailarina del Viento');
+  assert.equal(mei.kanji, '舞');
+  for (const key of ['hp', 'speed', 'damage', 'range', 'comboWindow', 'fuerza', 'velocidad', 'defensa']) {
+    assert.equal(typeof mei.stats[key], 'number', `stats.${key} debe ser numérico`);
+    assert.ok(Number.isFinite(mei.stats[key]), `stats.${key} finito`);
+  }
+  assert.deepEqual(mei.stats, { hp: 90, speed: 7.2, damage: 14, range: 2.2, comboWindow: 0.48, fuerza: 55, velocidad: 98, defensa: 45 });
+  assert.equal(mei.special.name, 'Salto del Fénix');
+  assert.equal(mei.special.cooldown, 10);
+  assert.match(mei.special.desc, /3 golpes aéreos en 1\.8 s/);
+  assert.equal(typeof mei.builder, 'function');
+});
+
+test('Mei builder returns valid THREE.Group with dual weapons', () => {
+  const group = meiHero().builder();
+  assert.ok(group instanceof THREE.Group);
+  assert.equal(group.name, 'hero:mei');
+  // Dos pivotes de arma (izquierdo + derecho), cada uno con su longitud.
+  const weaponL = group.getObjectByName('weaponL');
+  const weaponR = group.getObjectByName('weaponR');
+  assert.ok(weaponL, 'pivote weaponL presente');
+  assert.ok(weaponR, 'pivote weaponR presente');
+  assert.equal(weaponL.userData.weaponLength, 0.65);
+  assert.equal(weaponR.userData.weaponLength, 0.65);
+  let meshes = 0;
+  group.traverse((n) => {
+    if (n.isMesh) {
+      meshes += 1;
+      assert.equal(n.castShadow, true, 'castShadow en todas las mallas');
+      assert.equal(n.receiveShadow, true, 'receiveShadow en todas las mallas');
+    }
+  });
+  assert.ok(meshes > 0, 'el builder debe producir mallas');
+});
+
+test('Mei builder respeta el presupuesto de 25k triángulos', () => {
+  const group = meiHero().builder();
+  let tris = 0;
+  group.traverse((n) => {
+    if (n.isMesh && n.geometry) {
+      const g = n.geometry;
+      tris += g.index ? g.index.count / 3 : ((g.getAttribute('position') || {}).count || 0) / 3;
+    }
+  });
+  assert.ok(tris > 0 && tris <= 25000, `triángulos=${tris} debe estar en (0, 25000]`);
+});
