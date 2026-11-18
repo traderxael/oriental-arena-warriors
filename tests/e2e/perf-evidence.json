@@ -1,14 +1,14 @@
 {
-  "timestamp": "2026-11-13T14:27:11.152Z",
+  "timestamp": "2026-11-18T01:13:39.352Z",
   "stress25Baja": {
     "fps": 1,
     "avgMs": 1000,
     "p95": 1000,
-    "calls": 70,
-    "triangles": 281152,
+    "calls": 78,
+    "triangles": 291346,
     "memory": {
-      "geometries": 31,
-      "textures": 43,
+      "geometries": 35,
+      "textures": 42,
       "textureMB": 41.02
     },
     "mixers": 26,
@@ -20,11 +20,11 @@
     "fps": 1,
     "avgMs": 1000,
     "p95": 1000,
-    "calls": 136,
-    "triangles": 340904,
+    "calls": 125,
+    "triangles": 342554,
     "memory": {
-      "geometries": 40,
-      "textures": 56,
+      "geometries": 41,
+      "textures": 55,
       "textureMB": 41.02
     },
     "mixers": 26,
