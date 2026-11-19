@@ -970,6 +970,10 @@ function bindUI() {
             VFX.qiPush(arena.player.group.position, arena.player.group.rotation.y);
           } else if (arena.player.hero.id === 'mei') {
             VFX.phoenixKicks(arena.player.group.position, arena.player.group.rotation.y);
+          } else if (arena.player.hero.id === 'shen') {
+            // Ráfaga de Qi: el daño ya es instantáneo en Combat.trySpecial;
+            // aquí sólo nacen los 3 proyectiles visuales (viajan en VFX.update).
+            VFX.qiBarrage(arena.player.group.position, arena.player.group.rotation.y);
           }
         }
       }

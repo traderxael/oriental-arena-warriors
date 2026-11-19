@@ -1,8 +1,8 @@
 /* ============================================================
-   heroes.js — Héroes jugables: Akane, Goro, Tsuki, Li Wei y Mei
+   heroes.js — Héroes jugables: Akane, Goro, Tsuki, Li Wei, Mei y Shen
 
    Interfaz pública:
-     HEROES            — array con los 5 héroes completos:
+     HEROES            — array con los 6 héroes completos:
                          { id, name, theme, weapon, story, epithet, desc,
                            kanji, stats: { hp, speed, damage, range,
                                            comboWindow, fuerza, velocidad,
@@ -15,6 +15,7 @@
      buildTsuki()      — conejo samurái procedural con armadura jade
      buildLiWei()      — monje de Shaolin procedural con túnica naranja y báculo
     buildMei()        — luchadora de wushu procedural con espadas de mariposa duales
+     buildShen()       — cultivador xianxia procedural con espada de qi flotante
 
    Arma: si existe assets/props/katana.glb se carga vía Assets.loadGLB
    (que nunca rechaza: cae a la katana/odachi procedural) y sustituye
@@ -607,6 +608,135 @@ function buildMei() {
   return g;
 }
 
+/* ---------- Shen: Cultivador xianxia, espada de qi flotante ---------- */
+function buildShen() {
+  const g = new THREE.Group();
+  g.name = 'hero:shen';
+
+  const C = {
+    robe: '#2d5a8a',      // azul cultivo
+    robeDark: '#1a3a5c',
+    gold: '#d4af37',
+    black: '#1a1a1a',
+    skin: '#d9a97c',
+    qi: '#4ecdc4',        // cian energía
+    qiGlow: '#7fffff',
+  };
+
+  // Piernas: túnica larga azul
+  g.add(buildLegs(0.78, 0.09, C.robeDark, '#2a2a3a'));
+
+  // Torso: túnica con diagramas de trigramas (solo color)
+  const torsoY = 1.12;
+  g.add(buildTorso(C.robe, 0.23, 0.29, 0.62, torsoY));
+  const trigram = new THREE.Mesh(
+    new THREE.BoxGeometry(0.2, 0.12, 0.05),
+    new THREE.MeshStandardMaterial({ color: C.gold, roughness: 0.3, metalness: 0.5 })
+  );
+  trigram.position.set(0, torsoY + 0.05, 0.25);
+  trigram.castShadow = true; trigram.receiveShadow = true;
+  g.add(trigram);
+  const sash = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.27, 0.28, 0.09, 12),
+    new THREE.MeshStandardMaterial({ color: C.black, roughness: 0.6 })
+  );
+  sash.position.y = 0.82;
+  sash.castShadow = true; sash.receiveShadow = true;
+  g.add(sash);
+
+  // Brazos: mangas amplias con guantes de cultivo
+  [-1, 1].forEach((side) => {
+    const sleeve = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.08, 0.095, 0.34, 8),
+      new THREE.MeshStandardMaterial({ color: C.robe, roughness: 0.6 })
+    );
+    sleeve.position.set(side * 0.31, 1.18, 0);
+    sleeve.rotation.z = side * 0.22;
+    sleeve.castShadow = true; sleeve.receiveShadow = true;
+    const glove = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.06, 0.068, 0.22, 8),
+      new THREE.MeshStandardMaterial({ color: C.black, roughness: 0.5 })
+    );
+    glove.position.set(side * 0.38, 0.9, 0.05);
+    glove.rotation.z = side * 0.1;
+    glove.castShadow = true; glove.receiveShadow = true;
+    g.add(sleeve, glove);
+  });
+
+  // Cabeza: cabello largo suelto + cinta
+  g.add(buildHead(C.skin, 1.53, 0.16));
+  const hair = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.18, 0.14, 0.4, 12),
+    new THREE.MeshStandardMaterial({ color: '#1a1a1a', roughness: 0.4 })
+  );
+  hair.position.set(0, 1.62, -0.05);
+  hair.castShadow = true; hair.receiveShadow = true;
+  g.add(hair);
+  const headband = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.17, 0.17, 0.03, 16),
+    new THREE.MeshStandardMaterial({ color: C.gold, roughness: 0.3, metalness: 0.6 })
+  );
+  headband.position.y = 1.58;
+  headband.castShadow = true; headband.receiveShadow = true;
+  g.add(headband);
+
+  // ESPADA DE QI FLOTANTE (no sostenida — orbitando la mano derecha)
+  const weapon = new THREE.Group();
+  weapon.name = 'weapon';
+  weapon.userData.weaponLength = 1.1;
+  weapon.position.set(0.45, 1.05, 0.15);
+  weapon.rotation.z = -0.4;
+
+  const blade = new THREE.Mesh(
+    new THREE.BoxGeometry(0.045, 1.1, 0.012),
+    new THREE.MeshStandardMaterial({
+      color: C.qi, roughness: 0.1, metalness: 0.9,
+      emissive: C.qi, emissiveIntensity: 0.4,
+      transparent: true, opacity: 0.85,
+    })
+  );
+  blade.position.y = 0.55;
+  blade.castShadow = false; blade.receiveShadow = false;
+  const tip = new THREE.Mesh(
+    new THREE.ConeGeometry(0.05, 0.1, 6),
+    new THREE.MeshStandardMaterial({
+      color: C.qiGlow, roughness: 0.05, metalness: 0.95,
+      emissive: C.qiGlow, emissiveIntensity: 0.6,
+    })
+  );
+  tip.position.y = 1.15;
+  tip.castShadow = false; tip.receiveShadow = false;
+  const guard = new THREE.Mesh(
+    new THREE.TorusGeometry(0.08, 0.012, 6, 12),
+    new THREE.MeshStandardMaterial({ color: C.gold, roughness: 0.2, metalness: 0.8 })
+  );
+  guard.rotation.x = Math.PI / 2;
+  guard.position.y = 0.02;
+  guard.castShadow = true; guard.receiveShadow = true;
+  const grip = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.03, 0.035, 0.18, 8),
+    new THREE.MeshStandardMaterial({ color: C.black, roughness: 0.5 })
+  );
+  grip.position.y = -0.06;
+  grip.castShadow = true; grip.receiveShadow = true;
+
+  weapon.add(blade, tip, guard, grip);
+  g.add(weapon);
+
+  // Sombras en todo menos en la energía emisiva (hoja/punta ya llevan
+  // castShadow=false a propósito). Nota: el brief comprobaba
+  // !emissiveIntensity, que siempre es 1 por defecto en MeshStandardMaterial
+  // (no-op); se comprueba el color emisivo real.
+  g.traverse((n) => {
+    if (n.isMesh && !(n.material.emissive && n.material.emissive.getHex() !== 0x000000)) {
+      n.castShadow = true; n.receiveShadow = true;
+    }
+  });
+  // La espada de qi es procedural pura — no intenta cargar GLB
+  // (attachWeaponGLB no se llama aquí, igual que báculo/espadas de Li Wei/Mei).
+  return g;
+}
+
 /* ---------- HEROES ---------- */
 
 const HEROES = [
@@ -700,9 +830,27 @@ const HEROES = [
     colors: { primary: '#e84d8a', secondary: '#1a1a1a', accent: '#d4af37', skin: '#e8b187' },
     builder: buildMei,
   },
+  {
+    id: 'shen',
+    name: 'Shen',
+    theme: 'Cultivador',
+    weapon: 'Espada de qi',
+    epithet: 'El Espadachín Ascendido',
+    desc: 'Combate a distancia media con proyectiles de qi. Controla el ritmo sin acercarse.',
+    kanji: '剑',
+    story: 'Cultivador de espadas xianxia que ascendió demasiado rápido y perdió su secta. Su espada de qi pura no necesita filo; la intención basta para cortar el aire y la carne por igual.',
+    stats: { hp: 95, speed: 5.5, damage: 22, range: 14, comboWindow: 0.65, fuerza: 65, velocidad: 60, defensa: 50 },
+    special: {
+      name: 'Ráfaga de Qi',
+      cooldown: 11,
+      desc: 'Dispara 3 proyectiles de qi en abanico 30°: 38 daño cada uno, atraviesan enemigos',
+    },
+    colors: { primary: '#2d5a8a', secondary: '#1a1a1a', accent: '#4ecdc4', skin: '#d9a97c' },
+    builder: buildShen,
+  },
 ];
 
-export { HEROES, buildAkane, buildGoro, buildTsuki, buildLiWei, buildMei };
+export { HEROES, buildAkane, buildGoro, buildTsuki, buildLiWei, buildMei, buildShen };
 export default HEROES;
 
 // Acceso global de sólo lectura para depuración.

@@ -25,6 +25,12 @@
        Sin daño instantáneo: los ticks los aplica Combat.tickSpecials
        por frame (offsets 0.3/0.9/1.5 s), que también eleva al jugador
        en arco (ápice 1.1 m) y le da i-frames de 1.8 s (invulnerableUntil).
+       Shen «Ráfaga de Qi»: 3 proyectiles de qi en abanico de 30°
+       (-15°/0°/+15°), 14 m de alcance y 38 daño por proyectil, que
+       atraviesan enemigos (cono estrecho por rayo, dot > 0.98 ≈ ±11.5°;
+       el solape de dos rayos acumula ambos impactos). Daño instantáneo,
+       sin knockback ni stun; los proyectiles visuales viajan en VFX
+       (qiBarrage, lanzado desde main.js) y no dañan al contacto.
        Cooldown por héroe (hero.special.cooldown). Devuelve false si
        está en cooldown o el jugador está muerto.
      Combat.tickSpecials(player, enemies, now) — avanza especiales
@@ -64,6 +70,11 @@ const MEI_DURATION = 1.8;              // s del especial (salto + i-frames)
 const MEI_TICK_OFFSETS = [0.3, 0.9, 1.5]; // s desde el inicio de cada golpe
 const MEI_KNOCKUP = 0.5;               // m de empuje radial leve por golpe
 const MEI_JUMP_HEIGHT = 1.1;           // m del ápice del arco de salto
+const SHEN_PROJECTILES = 3;            // proyectiles de la Ráfaga de Qi
+const SHEN_FAN_RAD = (30 * Math.PI) / 180; // abanico total de 30° (-15°/0°/+15°)
+const SHEN_PROJECTILE_DAMAGE = 38;     // daño por proyectil impactado
+const SHEN_RANGE = 14;                 // m de alcance de cada proyectil
+const SHEN_RAY_CONE_RAD = Math.acos(0.98); // cono estrecho por rayo (~11.5°): dot > 0.98 del plan
 const FLOATER_CAP = 20;
 const FLOATER_LIFE = 0.95;             // s
 const FLOATER_RISE = 1.7;              // m/s
@@ -176,7 +187,8 @@ function tryAttack(player, enemies, now) {
 /**
  * Especial (Q). Devuelve true si se ejecutó, false si está en cooldown/muerto.
  * Akane: línea de 8 m al frente · Goro: giro 360° con knockback · Tsuki: línea
- * corta de 5.2 m · Li Wei: cono de 120° a 4 m con knockback de 6 m y stun.
+ * corta de 5.2 m · Li Wei: cono de 120° a 4 m con knockback de 6 m y stun ·
+ * Shen: 3 proyectiles en abanico de 30° a 14 m, 38 daño cada uno (instantáneo).
  */
 function trySpecial(player, enemies, now) {
   if (!player || !player.alive || !player.hero) return false;
@@ -192,6 +204,7 @@ function trySpecial(player, enemies, now) {
   const isTsuki = player.hero.id === 'tsuki';
   const isLiWei = player.hero.id === 'liwei';
   const isMei = player.hero.id === 'mei';
+  const isShen = player.hero.id === 'shen';
 
   player.specialCooldownUntil = t + cooldown;
   player.swingStart = t;
@@ -209,6 +222,33 @@ function trySpecial(player, enemies, now) {
     player.swingStart = null; // sin tajo de arma: la animación es el salto
     const clock = Number.isFinite(player.time) ? player.time : t;
     player.invulnerableUntil = Math.max(Number(player.invulnerableUntil) || 0, clock + MEI_DURATION);
+    return true;
+  }
+
+  if (isShen) {
+    // Ráfaga de Qi: 3 proyectiles en abanico de 30° (-15°/0°/+15°).
+    // Daño instantáneo por rayo (opción A del plan): cada proyectil
+    // atraviesa enemigos — todos los alcanzados por su cono estrecho
+    // (dot > 0.98 ≈ ±11.5°) reciben 38, sin knockback ni stun. Un enemigo
+    // en el solape de dos rayos recibe ambos impactos (38 × 2). Los
+    // proyectiles visuales los lanza VFX.qiBarrage desde main.js y viajan
+    // en VFX.update: no aplican daño al contacto.
+    const damage = Math.round(SHEN_PROJECTILE_DAMAGE * (player.damageMult || 1));
+    const hasLogic = typeof window !== 'undefined' && window.Logic;
+    for (let i = 0; i < SHEN_PROJECTILES; i += 1) {
+      const rayAngle = facing + (i - 1) * (SHEN_FAN_RAD / 2);
+      // aliveEnemies se reevalúa por rayo: un enemigo muerto por un
+      // proyectil no recibe impactos de los siguientes.
+      for (const enemy of aliveEnemies(enemies)) {
+        const { angle, dist } = targetAngleAndDist(origin, enemy.group.position);
+        const hit = hasLogic
+          ? window.Logic.inArc(angle, rayAngle, SHEN_RAY_CONE_RAD * 2, dist, SHEN_RANGE)
+          : dist <= SHEN_RANGE && Math.abs(normalizeAngle(angle - rayAngle)) <= SHEN_RAY_CONE_RAD;
+        if (!hit) continue;
+        const { killed } = dealDamage(enemy, damage);
+        emitHit(enemy, damage, killed);
+      }
+    }
     return true;
   }
 
@@ -475,6 +515,11 @@ export const Combat = {
   MEI_TICK_OFFSETS,
   MEI_KNOCKUP,
   MEI_JUMP_HEIGHT,
+  SHEN_PROJECTILES,
+  SHEN_FAN_RAD,
+  SHEN_PROJECTILE_DAMAGE,
+  SHEN_RANGE,
+  SHEN_RAY_CONE_RAD,
   FLOATER_CAP,
   tryAttack,
   trySpecial,

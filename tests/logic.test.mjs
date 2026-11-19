@@ -861,3 +861,270 @@ test('VFX.phoenixKicks: 3 arcos giratorios que expanden, se desvanecen y se reti
   assert.equal(added.length, 0, 'retirados de la escena al expirar');
   VFX.clearTransient();
 });
+
+/* ---------- Shen (Task 3): cultivador + espada de qi + Ráfaga de Qi ----------
+   Adaptaciones del brief (mismo criterio que la nota de Mei en Task 2):
+   - El test del brief pedía castShadow/receiveShadow en TODAS las mallas,
+     pero el builder deja la hoja/punta emisivas sin sombra a propósito
+     (energía pura). Se verifica la intención real del builder.
+   - El snippet de combate del brief era una sola línea; el especial
+     (verbatim) son 3 proyectiles en abanico de 30°. Cada rayo usa el cono
+     estrecho del plan (dot > 0.98 ≈ ±11.5°) y atraviesa enemigos: 38 daño
+     por proyectil impactado.
+   - enemy.takeDamage(38, player, knockback) no existe en enemies.js (sólo
+     takeDamage(n)): se usa la API de daño de Combat, sin knockback ni stun.
+   - Los proyectiles son SOLO visuales (opción A del plan): el daño es
+     instantáneo en trySpecial; VFX.qiBarrage sigue el patrón qiPush/
+     phoenixKicks (geometría compartida + limpieza en clearTransient). */
+
+function shenHero() {
+  return HEROES.find((h) => h.id === 'shen');
+}
+
+test('Shen hero exists with correct structure and ranged special', () => {
+  const shen = shenHero();
+  assert.ok(shen, 'shen debe existir en HEROES');
+  assert.equal(shen.name, 'Shen');
+  assert.equal(shen.theme, 'Cultivador');
+  assert.equal(shen.weapon, 'Espada de qi');
+  assert.equal(shen.epithet, 'El Espadachín Ascendido');
+  assert.equal(shen.kanji, '剑');
+  for (const key of ['hp', 'speed', 'damage', 'range', 'comboWindow', 'fuerza', 'velocidad', 'defensa']) {
+    assert.equal(typeof shen.stats[key], 'number', `stats.${key} debe ser numérico`);
+    assert.ok(Number.isFinite(shen.stats[key]), `stats.${key} finito`);
+  }
+  assert.deepEqual(shen.stats, { hp: 95, speed: 5.5, damage: 22, range: 14, comboWindow: 0.65, fuerza: 65, velocidad: 60, defensa: 50 });
+  assert.equal(shen.special.name, 'Ráfaga de Qi');
+  assert.equal(shen.special.cooldown, 11);
+  assert.match(shen.special.desc, /3 proyectiles de qi en abanico 30°/);
+  assert.match(shen.special.desc, /38 daño cada uno/);
+  assert.equal(typeof shen.builder, 'function');
+});
+
+test('Shen builder returns valid THREE.Group with floating qi sword', () => {
+  const group = shenHero().builder();
+  assert.ok(group instanceof THREE.Group);
+  assert.equal(group.name, 'hero:shen');
+  const weapon = group.getObjectByName('weapon');
+  assert.ok(weapon, 'pivote de arma flotante presente');
+  assert.equal(weapon.userData.weaponLength, 1.1);
+  assert.ok(weapon.position.x > 0.3, 'flota separada de la mano derecha');
+  // Espada 100% procedural: hoja + punta + guarda + empuñadura, sin GLB.
+  assert.equal(weapon.children.length, 4, '4 partes procedurales, sin katana fallback');
+  const blade = weapon.children.find((n) => n.isMesh && n.material.emissive && n.material.emissive.getHex() === 0x4ecdc4);
+  assert.ok(blade, 'hoja emisiva cian (#4ecdc4)');
+  assert.ok(blade.material.emissiveIntensity > 0, 'emissiveIntensity activa');
+  assert.equal(blade.material.transparent, true, 'hoja translúcida de energía');
+  let meshes = 0;
+  let glowing = 0;
+  group.traverse((n) => {
+    if (!n.isMesh) return;
+    meshes += 1;
+    const emissive = n.material.emissive && n.material.emissive.getHex() !== 0x000000;
+    if (emissive) {
+      glowing += 1;
+      assert.equal(n.castShadow, false, 'la energía de qi no proyecta sombra');
+      assert.equal(n.receiveShadow, false);
+    } else {
+      assert.equal(n.castShadow, true, 'castShadow en el resto de mallas');
+      assert.equal(n.receiveShadow, true, 'receiveShadow en el resto de mallas');
+    }
+  });
+  assert.ok(meshes > 0, 'el builder debe producir mallas');
+  assert.ok(glowing >= 2, 'hoja y punta emisivas');
+});
+
+test('Shen builder respeta el presupuesto de 25k triángulos', () => {
+  const group = shenHero().builder();
+  let tris = 0;
+  group.traverse((n) => {
+    if (n.isMesh && n.geometry) {
+      const g = n.geometry;
+      tris += g.index ? g.index.count / 3 : ((g.getAttribute('position') || {}).count || 0) / 3;
+    }
+  });
+  assert.ok(tris > 0 && tris <= 25000, `triángulos=${tris} debe estar en (0, 25000]`);
+});
+
+test('Ráfaga de Qi: 38 daño instantáneo, sin knockback ni stun, cooldown 11 s', () => {
+  const player = mockPlayer(shenHero());
+  const enemy = mockEnemy(0, 6);
+  const ok = Combat.trySpecial(player, [enemy], 10);
+  assert.equal(ok, true);
+  assert.equal(enemy.hp, 62, '38 de daño del proyectil central');
+  assert.equal(enemy.group.position.z, 6, 'sin knockback: la posición no cambia');
+  assert.equal(enemy.stunnedUntil, 0, 'sin stun');
+  assert.equal(player.specialCooldownUntil, 21, 'cooldown de 11 s');
+});
+
+test('Ráfaga de Qi: abanico de 30° con rayos en -15°/0°/+15°', () => {
+  const at = (deg, dist) => {
+    const a = (deg * Math.PI) / 180;
+    return mockEnemy(Math.sin(a) * dist, Math.cos(a) * dist);
+  };
+  const player = mockPlayer(shenHero());
+  const center = at(0, 8);
+  const left = at(-14, 8);    // a 1° del rayo -15°: impactado por él
+  const right = at(14, 8);    // a 1° del rayo +15°: impactado por él
+  const outsideL = at(-27, 8); // a 12° del rayo -15°: fuera del cono estrecho
+  const outsideR = at(27, 8);
+  const behind = at(180, 3);
+  Combat.trySpecial(player, [center, left, right, outsideL, outsideR, behind], 0);
+  assert.equal(center.hp, 62, 'centro: 1 proyectil = 38');
+  assert.equal(left.hp, 62, 'rayo izquierdo alcanza');
+  assert.equal(right.hp, 62, 'rayo derecho alcanza');
+  assert.equal(outsideL.hp, 100, 'fuera del abanico queda intacto');
+  assert.equal(outsideR.hp, 100);
+  assert.equal(behind.hp, 100, 'no golpea la retaguardia');
+});
+
+test('Ráfaga de Qi: 38 daño CADA proyectil — zona de solape recibe 2 impactos (76)', () => {
+  const player = mockPlayer(shenHero());
+  const a = (7.5 * Math.PI) / 180;
+  const enemy = mockEnemy(Math.sin(a) * 6, Math.cos(a) * 6, 200);
+  Combat.trySpecial(player, [enemy], 0);
+  // A 7.5° del rayo central y 7.5° del rayo +15°: ambos conos (±11.5°) lo alcanzan.
+  assert.equal(enemy.hp, 124, '2 proyectiles × 38 = 76 de daño');
+});
+
+test('Ráfaga de Qi: atraviesa enemigos — golpea a todos en la línea', () => {
+  const player = mockPlayer(shenHero());
+  const near = mockEnemy(0, 3);
+  const mid = mockEnemy(0, 7);
+  const far = mockEnemy(0, 12);
+  Combat.trySpecial(player, [near, mid, far], 0);
+  assert.equal(near.hp, 62, 'el proyectil no se detiene en el primero');
+  assert.equal(mid.hp, 62);
+  assert.equal(far.hp, 62);
+});
+
+test('Ráfaga de Qi: alcance máximo 14 m', () => {
+  const player = mockPlayer(shenHero());
+  const near = mockEnemy(0, 13.9);
+  const far = mockEnemy(0, 14.1);
+  Combat.trySpecial(player, [near, far], 0);
+  assert.equal(near.hp, 62, 'a 13.9 m alcanza');
+  assert.equal(far.hp, 100, 'a 14.1 m no alcanza');
+});
+
+test('Ráfaga de Qi: el daño escala con damageMult del jugador', () => {
+  const player = mockPlayer(shenHero());
+  player.damageMult = 2;
+  const enemy = mockEnemy(0, 6, 200);
+  Combat.trySpecial(player, [enemy], 0);
+  assert.equal(enemy.hp, 124, '38 × 2 = 76');
+});
+
+test('Ráfaga de Qi: cooldown y jugador muerto bloquean el especial', () => {
+  const player = mockPlayer(shenHero());
+  const e1 = mockEnemy(0, 6);
+  assert.equal(Combat.trySpecial(player, [e1], 10), true);
+  const e2 = mockEnemy(0, 6);
+  assert.equal(Combat.trySpecial(player, [e2], 15), false, 'en cooldown no ejecuta');
+  assert.equal(e2.hp, 100);
+  assert.equal(Combat.trySpecial(player, [e2], 21), true, 'listo tras 11 s');
+  assert.equal(e2.hp, 62);
+  const dead = mockPlayer(shenHero());
+  dead.alive = false;
+  assert.equal(Combat.trySpecial(dead, [mockEnemy(0, 6)], 30), false);
+});
+
+test('Ráfaga de Qi: no deja estado de Mei y tickSpecials es inocuo', () => {
+  const player = mockPlayer(shenHero());
+  const enemy = mockEnemy(0, 6);
+  Combat.trySpecial(player, [enemy], 0);
+  assert.ok(!player.meiSpecial, 'Shen no deja estado de especial de Mei');
+  assert.doesNotThrow(() => Combat.tickSpecials(player, [enemy], 0.5));
+  assert.equal(enemy.hp, 62, 'sin daño temporizado extra');
+  assert.equal(player.group.position.y, 0, 'Shen no salta');
+});
+
+test('Ráfaga de Qi: integración con Enemies.spawn — daño real vía takeDamage(n)', () => {
+  const scene = new THREE.Scene();
+  const map = { spawnPoints: [new THREE.Vector3(6, 0, 6)], radius: 38 };
+  const enemy = Enemies.spawn('brute', 1, map, scene); // 220 hp en oleada 1
+  const hp0 = enemy.hp;
+  enemy.group.position.set(0, 0, 6);
+  const player = mockPlayer(shenHero());
+  Combat.trySpecial(player, [enemy], 2);
+  assert.equal(enemy.hp, hp0 - 38, '38 de daño sobre el enemigo real');
+  assert.equal(enemy.group.position.z, 6, 'sin knockback');
+  assert.equal(enemy.stunnedUntil, 0, 'sin stun');
+});
+
+test('Ráfaga de Qi: los proyectiles son SOLO visuales — viajar no añade daño', () => {
+  const added = [];
+  const scene = {
+    add: (o) => added.push(o),
+    remove: (o) => { const i = added.indexOf(o); if (i >= 0) added.splice(i, 1); },
+  };
+  VFX.init(scene);
+  const player = mockPlayer(shenHero());
+  const enemy = mockEnemy(0, 6);
+  Combat.trySpecial(player, [enemy], 0);
+  assert.equal(enemy.hp, 62, 'daño instantáneo en trySpecial');
+  VFX.qiBarrage(player.group.position, player.group.rotation.y);
+  VFX.update(0.3, 0.3); // el proyectil "pasa" por el enemigo
+  assert.equal(enemy.hp, 62, 'el viaje visual no aplica daño');
+  VFX.update(1, 1.3);
+  VFX.clearTransient();
+});
+
+test('Shen ataque básico: alcance de 14 m desde stats (héroe a distancia)', () => {
+  const player = mockPlayer(shenHero());
+  const inRange = mockEnemy(0, 10);
+  const outOfRange = mockEnemy(0, 15);
+  const res = Combat.tryAttack(player, [inRange, outOfRange], 0);
+  assert.equal(res.hits.length, 1, 'sólo el enemigo a 10 m');
+  assert.equal(inRange.hp, 78, '22 de daño base (combo 1)');
+  assert.equal(outOfRange.hp, 100, 'más allá de 14 m no alcanza');
+});
+
+test('VFX.qiBarrage: 3 proyectiles visuales en abanico de 30° que avanzan, se desvanecen y se retiran', () => {
+  const added = [];
+  const scene = {
+    add: (o) => added.push(o),
+    remove: (o) => { const i = added.indexOf(o); if (i >= 0) added.splice(i, 1); },
+  };
+  VFX.init(scene);
+  VFX.qiBarrage({ x: 1, z: 2 }, 0.7);
+  assert.equal(added.length, 3, 'un proyectil por rayo');
+  const fan = (30 * Math.PI) / 180;
+  assert.ok(Math.abs(added[0].rotation.y - (0.7 - fan / 2)) < 1e-9, 'rayo -15°');
+  assert.ok(Math.abs(added[1].rotation.y - 0.7) < 1e-9, 'rayo central');
+  assert.ok(Math.abs(added[2].rotation.y - (0.7 + fan / 2)) < 1e-9, 'rayo +15°');
+  for (const g of added) {
+    assert.ok(g.isGroup);
+    assert.equal(g.position.x, 1);
+    assert.equal(g.position.z, 2);
+    assert.ok(g.position.y > 1, 'sale a la altura del pecho');
+  }
+  const center = added[1];
+  const core = center.children.find((c) => c.isMesh);
+  assert.ok(core, 'núcleo del proyectil');
+  const o0 = core.material.opacity;
+  VFX.update(0.1, 1);
+  // Avance a 25 m/s durante 0.1 s = 2.5 m en la dirección del rayo central.
+  const dx = center.position.x - 1;
+  const dz = center.position.z - 2;
+  assert.ok(Math.abs(Math.hypot(dx, dz) - 2.5) < 1e-6, 'el proyectil viaja hacia delante');
+  assert.ok(Math.abs(dx - Math.sin(0.7) * 2.5) < 1e-6, 'dirección = frente del jugador');
+  assert.ok(core.material.opacity < o0, 'se desvanece');
+  VFX.update(1, 2); // vida superada
+  assert.equal(added.length, 0, 'retirados de la escena al expirar');
+  VFX.clearTransient();
+});
+
+test('VFX.qiBarrage: clearTransient retira proyectiles vivos (fin de partida)', () => {
+  const added = [];
+  const scene = {
+    add: (o) => added.push(o),
+    remove: (o) => { const i = added.indexOf(o); if (i >= 0) added.splice(i, 1); },
+  };
+  VFX.init(scene);
+  VFX.qiBarrage({ x: 0, z: 0 }, 0);
+  assert.equal(added.length, 3);
+  VFX.clearTransient();
+  assert.equal(added.length, 0, 'limpieza al salir de partida');
+  assert.doesNotThrow(() => VFX.update(0.1, 1), 'update inocuo tras la limpieza');
+});

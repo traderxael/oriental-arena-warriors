@@ -11,6 +11,10 @@
      VFX.phoenixKicks(pos, facing) — 3 arcos giratorios (Salto del Fénix):
                                 aparecen con cada golpe aéreo (0.3/0.9/1.5 s),
                                 expanden hasta 3 m, giran y se desvanecen
+     VFX.qiBarrage(pos, facing) — 3 proyectiles visuales en abanico de 30°
+                                (Ráfaga de Qi de Shen): viajan a 25 m/s y se
+                                desvanecen en 0.6 s. SOLO visuales: el daño
+                                es instantáneo en Combat.trySpecial.
      VFX.addShake(amount)     — acumula sacudida de cámara (tope 0.6)
      VFX.applyShake(cam, dt)  — offset decayente; llamar tras updateCamera
      VFX.clearTransient()     — limpia trail y shake al salir de partida
@@ -112,6 +116,17 @@ const PHOENIX_RANGE = 3;                    // m (igual que Combat.MEI_RADIUS)
 let phoenixGeo = null;                      // arco de 270° compartido en el plano XZ
 const phoenixRings = [];
 
+/* ---------- Ráfaga de Qi (Shen): proyectiles visuales en abanico ---------- */
+const QI_BARRAGE_COUNT = 3;                  // mismos rayos que Combat.SHEN_PROJECTILES
+const QI_BARRAGE_FAN = (30 * Math.PI) / 180; // abanico total de 30° (-15°/0°/+15°)
+const QI_PROJECTILE_LIFE = 0.6;              // s de vida del visual
+const QI_PROJECTILE_SPEED = 25;              // m/s (~15 m de recorrido visual)
+const QI_PROJECTILE_RANGE = 14;              // m (igual que Combat.SHEN_RANGE)
+let qiCoreGeo = null;                        // cápsula del núcleo compartida, eje +Z
+let qiTrailGeo = null;                       // cápsula de la estela compartida, eje +Z
+let qiSparkGeo = null;                       // 30 chispas compartidas a lo largo de +Z
+const qiProjectiles = [];
+
 const VFX = {
   init(scene) {
     sceneRef = scene;
@@ -178,6 +193,25 @@ const VFX = {
       r.mesh.scale.setScalar(0.4 + p * (PHOENIX_RANGE - 0.4));
       r.mesh.material.opacity = 0.9 * (1 - p);
       r.mesh.rotation.y += r.spin * dt; // puntapié giratorio
+    }
+    for (let i = qiProjectiles.length - 1; i >= 0; i -= 1) {
+      const q = qiProjectiles[i];
+      q.age += dt;
+      const p = q.age / q.life;
+      if (p >= 1) {
+        sceneRef.remove(q.group);
+        q.core.material.dispose();
+        q.trail.material.dispose();
+        q.sparks.material.dispose(); // geometrías compartidas: no se liberan
+        qiProjectiles.splice(i, 1);
+        continue;
+      }
+      // Viaje visual hacia delante (el daño ya se aplicó al lanzar).
+      q.group.position.x += q.dirX * QI_PROJECTILE_SPEED * dt;
+      q.group.position.z += q.dirZ * QI_PROJECTILE_SPEED * dt;
+      q.core.material.opacity = 0.9 * (1 - p);
+      q.trail.material.opacity = 0.4 * (1 - p);
+      q.sparks.material.opacity = 0.7 * (1 - p);
     }
   },
   dashTrail(pos, dir) {
@@ -260,6 +294,72 @@ const VFX = {
       phoenixRings.push({ mesh: ring, age: 0, delay: PHOENIX_DELAYS[i], life: PHOENIX_LIFE, spin: 6 + i * 2 });
     }
   },
+  qiBarrage(pos, facing) {
+    if (!sceneRef || !pos) return;
+    if (!qiCoreGeo) {
+      // Cápsulas compartidas: el eje Y de CapsuleGeometry se acuesta sobre
+      // +Z (rotateX(π/2)) para que el proyectil vuele hacia delante en el
+      // espacio local de su grupo (que rota con el yaw de su rayo).
+      qiCoreGeo = new THREE.CapsuleGeometry(0.08, 1.4, 4, 8);
+      qiCoreGeo.rotateX(Math.PI / 2);
+      qiCoreGeo.userData = { shared: true };
+      qiTrailGeo = new THREE.CapsuleGeometry(0.12, 1.5, 4, 8);
+      qiTrailGeo.rotateX(Math.PI / 2);
+      qiTrailGeo.userData = { shared: true };
+      // Chispas en espacio local (+Z): al estar en el grupo rotado, la
+      // misma geometría sirve para los 3 rayos del abanico.
+      const count = 30;
+      const positions = new Float32Array(count * 3);
+      for (let i = 0; i < count; i += 1) {
+        const t = i / count;
+        positions[i * 3] = (Math.random() - 0.5) * 0.3;
+        positions[i * 3 + 1] = (Math.random() - 0.5) * 0.3;
+        positions[i * 3 + 2] = t * QI_PROJECTILE_RANGE * 0.5;
+      }
+      qiSparkGeo = new THREE.BufferGeometry();
+      qiSparkGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+      qiSparkGeo.userData = { shared: true };
+    }
+    const baseYaw = Number(facing) || 0;
+    for (let i = 0; i < QI_BARRAGE_COUNT; i += 1) {
+      const yaw = baseYaw + (i - 1) * (QI_BARRAGE_FAN / 2);
+      const group = new THREE.Group();
+      group.position.set(pos.x, 1.2, pos.z); // sale a la altura del pecho
+      group.rotation.y = yaw;
+      const core = new THREE.Mesh(qiCoreGeo, new THREE.MeshBasicMaterial({
+        color: '#4ecdc4',
+        transparent: true,
+        opacity: 0.9,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      }));
+      core.position.z = 1.2;
+      const trail = new THREE.Mesh(qiTrailGeo, new THREE.MeshBasicMaterial({
+        color: '#4ecdc4',
+        transparent: true,
+        opacity: 0.4,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+      }));
+      trail.position.z = 0.35;
+      const sparks = new THREE.Points(qiSparkGeo, new THREE.PointsMaterial({
+        color: '#7fffff',
+        size: 0.08,
+        transparent: true,
+        opacity: 0.7,
+        depthWrite: false,
+        sizeAttenuation: true,
+        blending: THREE.AdditiveBlending,
+      }));
+      group.add(core, trail, sparks);
+      sceneRef.add(group);
+      qiProjectiles.push({
+        group, core, trail, sparks,
+        dirX: Math.sin(yaw), dirZ: Math.cos(yaw),
+        age: 0, life: QI_PROJECTILE_LIFE,
+      });
+    }
+  },
   addShake(amount) {
     shake = Math.min(0.6, shake + Math.max(0, Number(amount) || 0));
   },
@@ -286,8 +386,17 @@ const VFX = {
       r.mesh.material.dispose();
     }
     phoenixRings.length = 0;
+    for (const q of qiProjectiles) {
+      sceneRef && sceneRef.remove(q.group);
+      q.core.material.dispose();
+      q.trail.material.dispose();
+      q.sparks.material.dispose();
+    }
+    qiProjectiles.length = 0;
     shake = 0;
   },
+  /** Sólo para depuración/tests: cuántos proyectiles de qi vivos hay ahora. */
+  qiProjectileCount() { return qiProjectiles.length; },
 };
 
 export { VFX };
