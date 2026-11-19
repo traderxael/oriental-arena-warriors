@@ -8,6 +8,9 @@
      VFX.dashTrail(pos, dir)  — estela aditiva de 6 sprites (0.25 s)
      VFX.qiPush(pos, facing)  — onda de qi en cono de 120° (Palma de Qi):
                                 sector que expande hasta 4 m y se desvanece
+     VFX.phoenixKicks(pos, facing) — 3 arcos giratorios (Salto del Fénix):
+                                aparecen con cada golpe aéreo (0.3/0.9/1.5 s),
+                                expanden hasta 3 m, giran y se desvanecen
      VFX.addShake(amount)     — acumula sacudida de cámara (tope 0.6)
      VFX.applyShake(cam, dt)  — offset decayente; llamar tras updateCamera
      VFX.clearTransient()     — limpia trail y shake al salir de partida
@@ -102,6 +105,13 @@ const QI_PUSH_ARC = (120 * Math.PI) / 180; // cono de 120°
 let qiPushGeo = null;                     // sector compartido en el plano XZ
 const qiWaves = [];
 
+/* ---------- Arcos del Salto del Fénix (Mei) ---------- */
+const PHOENIX_LIFE = 0.45;                  // s de cada arco
+const PHOENIX_DELAYS = [0.3, 0.9, 1.5];     // s: mismos offsets que los golpes de Combat
+const PHOENIX_RANGE = 3;                    // m (igual que Combat.MEI_RADIUS)
+let phoenixGeo = null;                      // arco de 270° compartido en el plano XZ
+const phoenixRings = [];
+
 const VFX = {
   init(scene) {
     sceneRef = scene;
@@ -152,6 +162,22 @@ const VFX = {
       }
       w.mesh.scale.setScalar(0.5 + p * (QI_PUSH_RANGE - 0.5));
       w.mesh.material.opacity = 0.85 * (1 - p);
+    }
+    for (let i = phoenixRings.length - 1; i >= 0; i -= 1) {
+      const r = phoenixRings[i];
+      r.age += dt;
+      if (r.age < r.delay) continue; // aún no llega su golpe aéreo
+      const p = (r.age - r.delay) / r.life;
+      if (p >= 1) {
+        sceneRef.remove(r.mesh);
+        r.mesh.material.dispose(); // la geometría es compartida: no se libera
+        phoenixRings.splice(i, 1);
+        continue;
+      }
+      r.mesh.visible = true;
+      r.mesh.scale.setScalar(0.4 + p * (PHOENIX_RANGE - 0.4));
+      r.mesh.material.opacity = 0.9 * (1 - p);
+      r.mesh.rotation.y += r.spin * dt; // puntapié giratorio
     }
   },
   dashTrail(pos, dir) {
@@ -204,6 +230,36 @@ const VFX = {
     sceneRef.add(wave);
     qiWaves.push({ mesh: wave, age: 0, life: QI_PUSH_LIFE });
   },
+  phoenixKicks(pos, facing) {
+    if (!sceneRef || !pos) return;
+    if (!phoenixGeo) {
+      // Arco de 270° (anillo abierto) en el plano XZ: el giro se aprecia
+      // porque no es un anillo completo. RingGeometry nace en XY;
+      // rotateX(-π/2) lo acuesta sobre el suelo.
+      phoenixGeo = new THREE.RingGeometry(0.82, 1, 28, 1, 0, Math.PI * 1.5);
+      phoenixGeo.rotateX(-Math.PI / 2);
+      phoenixGeo.userData = { shared: true };
+    }
+    const baseYaw = Number(facing) || 0;
+    for (let i = 0; i < PHOENIX_DELAYS.length; i += 1) {
+      const mat = new THREE.MeshBasicMaterial({
+        color: i === 1 ? '#ffd98a' : '#ff7ab8', // oro y rosa fénix alternados
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+      });
+      const ring = new THREE.Mesh(phoenixGeo, mat);
+      // Cada golpe aéreo ocurre más alto: los arcos suben con el salto.
+      ring.position.set(pos.x, 0.35 + i * 0.5, pos.z);
+      ring.rotation.y = baseYaw + i * 2.1;
+      ring.scale.setScalar(0.4);
+      ring.visible = false;
+      sceneRef.add(ring);
+      phoenixRings.push({ mesh: ring, age: 0, delay: PHOENIX_DELAYS[i], life: PHOENIX_LIFE, spin: 6 + i * 2 });
+    }
+  },
   addShake(amount) {
     shake = Math.min(0.6, shake + Math.max(0, Number(amount) || 0));
   },
@@ -225,6 +281,11 @@ const VFX = {
       w.mesh.material.dispose();
     }
     qiWaves.length = 0;
+    for (const r of phoenixRings) {
+      sceneRef && sceneRef.remove(r.mesh);
+      r.mesh.material.dispose();
+    }
+    phoenixRings.length = 0;
     shake = 0;
   },
 };

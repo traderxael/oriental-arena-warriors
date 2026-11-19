@@ -692,3 +692,172 @@ test('Mei builder respeta el presupuesto de 25k triángulos', () => {
   });
   assert.ok(tris > 0 && tris <= 25000, `triángulos=${tris} debe estar en (0, 25000]`);
 });
+
+/* ---------- Salto del Fénix (Task 2): especial aéreo de Mei ----------
+   3 ticks secuenciales de 18 daño (54 total) en 1.8 s, radio 3 m (360°),
+   knockup radial leve por tick, arco de salto del jugador e i-frames 1.8 s.
+   Los ticks los aplica Combat.tickSpecials(player, enemies, now) por frame. */
+
+test('Salto del Fénix: 3 golpes aéreos de 18 daño en 1.8 s, radio 3 m (360°)', () => {
+  const player = mockPlayer(meiHero());
+  const front = mockEnemy(0, 1.5);
+  const behind = mockEnemy(0, -1.5);
+  const far = mockEnemy(0, 3.5);
+  const ok = Combat.trySpecial(player, [front, behind, far], 10);
+  assert.equal(ok, true);
+  assert.equal(player.specialCooldownUntil, 20, 'cooldown de 10 s');
+  assert.equal(front.hp, 100, 'sin daño instantáneo: los golpes son secuenciales');
+  // Tick 1 en t+0.3, tick 2 en t+0.9, tick 3 en t+1.5 (offsets del especial)
+  Combat.tickSpecials(player, [front, behind, far], 10.2);
+  assert.equal(front.hp, 100, 'aún no hay golpe (0.2 < 0.3)');
+  Combat.tickSpecials(player, [front, behind, far], 10.35);
+  assert.equal(front.hp, 82, 'golpe 1: 18 de daño');
+  Combat.tickSpecials(player, [front, behind, far], 10.95);
+  assert.equal(front.hp, 64, 'golpe 2: 18 de daño');
+  Combat.tickSpecials(player, [front, behind, far], 11.55);
+  assert.equal(front.hp, 46, 'golpe 3: 54 de daño total');
+  assert.equal(behind.hp, 46, 'el radio es 360°: también golpea detrás');
+  assert.equal(far.hp, 100, 'a 3.5 m queda fuera del radio de 3 m');
+  // Tras 1.8 s el especial termina: ni más daño ni estado residual
+  Combat.tickSpecials(player, [front, behind, far], 11.85);
+  assert.equal(front.hp, 46, 'no hay golpes extra tras 1.8 s');
+  assert.equal(player.meiSpecial, null, 'estado del especial limpiado');
+});
+
+test('Salto del Fénix: knockup radial leve (0.5 m por golpe) con clamp de arena', () => {
+  const player = mockPlayer(meiHero());
+  const enemy = mockEnemy(0, 1.5);
+  Combat.trySpecial(player, [enemy], 0);
+  Combat.tickSpecials(player, [enemy], 0.35);
+  assert.ok(Math.abs(enemy.group.position.z - 2.0) < 1e-6, 'tras el golpe 1: 1.5 → 2.0');
+  Combat.tickSpecials(player, [enemy], 0.95);
+  assert.ok(Math.abs(enemy.group.position.z - 2.5) < 1e-6, 'tras el golpe 2: 2.0 → 2.5');
+  Combat.tickSpecials(player, [enemy], 1.55);
+  assert.ok(Math.abs(enemy.group.position.z - 3.0) < 1e-6, 'tras el golpe 3: 2.5 → 3.0');
+  assert.equal(enemy.stunnedUntil, 0, 'knockup, no stun: no modifica stunnedUntil');
+  // Clamp al borde de la arena (mismo criterio que Goro/Li Wei: radius - 0.7)
+  const edge = mockPlayer(meiHero(), { arenaRadius: 6 });
+  edge.group.position.set(0, 0, 3);
+  const nearWall = mockEnemy(0, 5.0); // a 2 m del jugador, dentro del radio
+  Combat.trySpecial(edge, [nearWall], 0);
+  Combat.tickSpecials(edge, [nearWall], 0.35);
+  assert.ok(Math.abs(nearWall.group.position.z - 5.3) < 1e-6, 'empuje limitado a 5.3');
+  Combat.tickSpecials(edge, [nearWall], 1.55);
+  assert.ok(Math.abs(nearWall.group.position.z - 5.3) < 1e-6, 'sigue limitado tras los 3 golpes');
+  assert.equal(nearWall.hp, 46, 'los 3 golpes alcanzan aunque el empuje se clampe');
+});
+
+test('Salto del Fénix: arco de salto del jugador y retorno al suelo a 1.8 s', () => {
+  const player = mockPlayer(meiHero());
+  Combat.trySpecial(player, [], 0);
+  Combat.tickSpecials(player, [], 0);
+  assert.equal(player.group.position.y, 0, 'despega desde el suelo');
+  Combat.tickSpecials(player, [], 0.45);
+  assert.ok(player.group.position.y > 0.5, 'elevado durante el especial');
+  Combat.tickSpecials(player, [], 0.9);
+  assert.ok(Math.abs(player.group.position.y - Combat.MEI_JUMP_HEIGHT) < 1e-6, 'ápice del salto a mitad (0.9 s)');
+  Combat.tickSpecials(player, [], 1.79);
+  assert.ok(player.group.position.y > 0, 'sigue en el aire hasta el final');
+  Combat.tickSpecials(player, [], 1.8);
+  assert.equal(player.group.position.y, 0, 'aterriza exactamente a 1.8 s');
+  assert.equal(player.meiSpecial, null);
+});
+
+test('Salto del Fénix: invulnerabilidad de 1.8 s (invulnerableUntil del jugador)', () => {
+  const player = mockPlayer(meiHero());
+  player.time = 10; // reloj interno de player.js (avanza con el mismo dt que playTime)
+  Combat.trySpecial(player, [], 10);
+  assert.equal(player.invulnerableUntil, 11.8, 'i-frames hasta t + 1.8');
+  // No recorta una invulnerabilidad previa más larga (p. ej. dash encadenado)
+  const player2 = mockPlayer(meiHero());
+  player2.time = 10;
+  player2.invulnerableUntil = 12.5;
+  Combat.trySpecial(player2, [], 10);
+  assert.equal(player2.invulnerableUntil, 12.5, 'conserva la invulnerabilidad más larga');
+});
+
+test('Salto del Fénix: integración con createPlayer — isInvulnerable() bloquea el daño', async () => {
+  const { createPlayer } = await import('../js/player.js');
+  const scene = new THREE.Scene();
+  const p = createPlayer('mei', scene, { radius: 38 });
+  p.time = 5;
+  assert.equal(p.isInvulnerable(), false, 'vulnerable antes del especial');
+  Combat.trySpecial(p, [], 5);
+  assert.equal(p.isInvulnerable(), true, 'inmune durante el salto');
+  p.time = 6.7;
+  assert.equal(p.isInvulnerable(), true, 'sigue inmune a 1.7 s');
+  p.time = 6.81;
+  assert.equal(p.isInvulnerable(), false, 'vulnerable de nuevo tras 1.8 s');
+  p.dispose();
+});
+
+test('Salto del Fénix: cooldown y jugador muerto bloquean el especial', () => {
+  const player = mockPlayer(meiHero());
+  const e1 = mockEnemy(0, 1.5);
+  assert.equal(Combat.trySpecial(player, [e1], 10), true);
+  const e2 = mockEnemy(0, 1.5);
+  assert.equal(Combat.trySpecial(player, [e2], 15), false, 'en cooldown no ejecuta');
+  Combat.tickSpecials(player, [e2], 15.5);
+  assert.equal(e2.hp, 100, 'sin ticks de un especial no iniciado');
+  assert.equal(Combat.trySpecial(player, [e2], 20), true, 'listo tras 10 s');
+  Combat.tickSpecials(player, [e2], 20.35);
+  assert.equal(e2.hp, 82);
+  const dead = mockPlayer(meiHero());
+  dead.alive = false;
+  assert.equal(Combat.trySpecial(dead, [mockEnemy(0, 1.5)], 30), false);
+});
+
+test('Salto del Fénix: el daño escala con damageMult del jugador', () => {
+  const player = mockPlayer(meiHero());
+  player.damageMult = 2;
+  const enemy = mockEnemy(0, 1.5, 200);
+  Combat.trySpecial(player, [enemy], 0);
+  Combat.tickSpecials(player, [enemy], 0.35);
+  Combat.tickSpecials(player, [enemy], 0.95);
+  Combat.tickSpecials(player, [enemy], 1.55);
+  assert.equal(enemy.hp, 92, '18 × 2 × 3 = 108 de daño');
+});
+
+test('Salto del Fénix: tickSpecials es inocuo sin especial activo o sin jugador', () => {
+  const player = mockPlayer(meiHero());
+  const enemy = mockEnemy(0, 1.5);
+  assert.doesNotThrow(() => Combat.tickSpecials(player, [enemy], 5));
+  assert.equal(enemy.hp, 100);
+  assert.equal(player.group.position.y, 0);
+  assert.doesNotThrow(() => Combat.tickSpecials(null, [enemy], 5));
+  // Un especial de otro héroe no deja estado de Mei ni eleva al jugador
+  const goro = mockPlayer(HEROES.find((h) => h.id === 'goro'));
+  Combat.trySpecial(goro, [enemy], 0);
+  assert.ok(!goro.meiSpecial, 'Goro no deja estado de especial de Mei');
+  Combat.tickSpecials(goro, [enemy], 0.5);
+  assert.equal(goro.group.position.y, 0);
+});
+
+test('VFX.phoenixKicks: 3 arcos giratorios que expanden, se desvanecen y se retiran', () => {
+  const added = [];
+  const scene = {
+    add: (o) => added.push(o),
+    remove: (o) => { const i = added.indexOf(o); if (i >= 0) added.splice(i, 1); },
+  };
+  VFX.init(scene);
+  VFX.phoenixKicks({ x: 1, z: 2 }, 0.7);
+  assert.equal(added.length, 3, 'añade un arco por cada golpe aéreo');
+  for (const ring of added) {
+    assert.ok(ring.isMesh);
+    assert.equal(ring.position.x, 1);
+    assert.equal(ring.position.z, 2);
+    assert.equal(ring.visible, false, 'ocultos hasta su instante de golpe');
+  }
+  assert.equal(added[0].rotation.y, 0.7, 'orientados al frente del jugador');
+  VFX.update(0.35, 1); // primer arco activo (delay 0.3)
+  assert.equal(added[0].visible, true, 'el primer arco aparece con el golpe 1');
+  assert.ok(added[0].scale.x > 0.4, 'el arco expande');
+  assert.ok(added[0].material.opacity > 0, 'visible con opacidad');
+  assert.equal(added[1].visible, false, 'el segundo arco aún espera');
+  const rot0 = added[0].rotation.y;
+  VFX.update(0.1, 1.1);
+  assert.ok(added[0].rotation.y !== rot0, 'el arco gira (puntapié giratorio)');
+  VFX.update(2, 3); // vida superada para los tres
+  assert.equal(added.length, 0, 'retirados de la escena al expirar');
+  VFX.clearTransient();
+});

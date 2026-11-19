@@ -20,8 +20,15 @@
        Li Wei «Palma de Qi»: cono frontal de 120° y 4 m, 25 daño +
        knockback de 6 m (mismo clamp de arena que Goro) + stun de 0.8 s
        (stunnedUntil; enemies.js enraíza al enemigo y cancela su windup).
+       Mei «Salto del Fénix»: 3 golpes aéreos de 18 daño (54 total) en
+       1.8 s, radio 3 m (360°) + knockup radial leve de 0.5 m por golpe.
+       Sin daño instantáneo: los ticks los aplica Combat.tickSpecials
+       por frame (offsets 0.3/0.9/1.5 s), que también eleva al jugador
+       en arco (ápice 1.1 m) y le da i-frames de 1.8 s (invulnerableUntil).
        Cooldown por héroe (hero.special.cooldown). Devuelve false si
        está en cooldown o el jugador está muerto.
+     Combat.tickSpecials(player, enemies, now) — avanza especiales
+       temporizados (Salto del Fénix); llamar cada frame en PLAY.
      Combat.updateSpecialHud(player, now) — refresca #hud-special
      Combat.setSpecialHudName(hero)          — nombre del especial en #hud-special
      Combat.spawnDamageFloater(scene, pos, text, opts)
@@ -51,6 +58,12 @@ const LIWEI_PUSH_RANGE = 4;            // m de alcance del cono
 const LIWEI_PUSH_CONE_RAD = (120 * Math.PI) / 180; // cono frontal de 120°
 const LIWEI_KNOCKBACK = 6;             // m de empujón inmediato
 const LIWEI_STUN = 0.8;                // s de aturdimiento (stunnedUntil)
+const MEI_TICK_DAMAGE = 18;            // por golpe aéreo (3 × 18 = 54 total)
+const MEI_RADIUS = 3;                  // m, 360° alrededor del jugador
+const MEI_DURATION = 1.8;              // s del especial (salto + i-frames)
+const MEI_TICK_OFFSETS = [0.3, 0.9, 1.5]; // s desde el inicio de cada golpe
+const MEI_KNOCKUP = 0.5;               // m de empuje radial leve por golpe
+const MEI_JUMP_HEIGHT = 1.1;           // m del ápice del arco de salto
 const FLOATER_CAP = 20;
 const FLOATER_LIFE = 0.95;             // s
 const FLOATER_RISE = 1.7;              // m/s
@@ -178,12 +191,26 @@ function trySpecial(player, enemies, now) {
   const isGoro = player.hero.id === 'goro';
   const isTsuki = player.hero.id === 'tsuki';
   const isLiWei = player.hero.id === 'liwei';
+  const isMei = player.hero.id === 'mei';
 
   player.specialCooldownUntil = t + cooldown;
   player.swingStart = t;
   player.swingDuration = 0.45;
   player.swingStep = 3;
   sfx('special');
+
+  if (isMei) {
+    // Salto del Fénix: sin daño instantáneo. tickSpecials aplica los 3
+    // golpes aéreos (0.3/0.9/1.5 s), eleva al jugador en arco y le da
+    // i-frames de 1.8 s. invulnerableUntil usa el reloj interno del
+    // jugador (player.time, mismo dt que playTime); es el campo que
+    // lee isInvulnerable() — la puerta de daño de main.js.
+    player.meiSpecial = { start: t, ticks: 0 };
+    player.swingStart = null; // sin tajo de arma: la animación es el salto
+    const clock = Number.isFinite(player.time) ? player.time : t;
+    player.invulnerableUntil = Math.max(Number(player.invulnerableUntil) || 0, clock + MEI_DURATION);
+    return true;
+  }
 
   for (const enemy of aliveEnemies(enemies)) {
     const pos = enemy.group.position;
@@ -239,6 +266,63 @@ function trySpecial(player, enemies, now) {
     emitHit(enemy, damage, killed);
   }
   return true;
+}
+
+/* ---------- Salto del Fénix (Mei): golpes aéreos secuenciales ---------- */
+
+/** Un golpe aéreo: daño en radio de 3 m (360°) + knockup radial leve. */
+function applyMeiTick(player, enemies) {
+  const origin = player.group.position;
+  const damage = Math.round(MEI_TICK_DAMAGE * (player.damageMult || 1));
+  for (const enemy of aliveEnemies(enemies)) {
+    const pos = enemy.group.position;
+    const { dist, dx, dz } = targetAngleAndDist(origin, pos);
+    if (dist > MEI_RADIUS) continue;
+    const { killed } = dealDamage(enemy, damage);
+    if (dist > 1e-4) {
+      // Knockup: empujón radial leve, limitado al borde de la arena
+      // (mismo clamp que Goro/Li Wei). No aturde: es knockup, no stun.
+      const nx = dx / dist;
+      const nz = dz / dist;
+      const maxR = Math.max((player.arenaRadius || 38) - 0.7, 1);
+      let newX = pos.x + nx * MEI_KNOCKUP;
+      let newZ = pos.z + nz * MEI_KNOCKUP;
+      const r = Math.hypot(newX, newZ);
+      if (r > maxR) {
+        newX = (newX / r) * maxR;
+        newZ = (newZ / r) * maxR;
+      }
+      pos.x = newX;
+      pos.z = newZ;
+    }
+    emitHit(enemy, damage, killed);
+  }
+}
+
+/**
+ * Avanza los especiales temporizados por frame (Salto del Fénix de Mei).
+ * Aplica los 3 golpes aéreos en sus offsets (0.3/0.9/1.5 s), mueve el arco
+ * de salto del jugador (group.position.y, ápice de 1.1 m a los 0.9 s) y
+ * aterriza a los 1.8 s. Llamar desde el bucle de juego con el mismo reloj
+ * que trySpecial. Inocuo si no hay especial activo.
+ */
+function tickSpecials(player, enemies, now) {
+  if (!player || !player.group || !player.meiSpecial) return;
+  const st = player.meiSpecial;
+  const t = Number(now) || 0;
+  const elapsed = t - st.start;
+  if (!player.alive || elapsed >= MEI_DURATION) {
+    player.group.position.y = 0;
+    player.meiSpecial = null;
+    return;
+  }
+  // Arco de salto: seno de 0 → ápice (0.9 s) → 0 (1.8 s).
+  player.group.position.y = MEI_JUMP_HEIGHT * Math.sin((Math.PI * Math.max(0, elapsed)) / MEI_DURATION);
+  // Un tick por offset alcanzado (el while recupera si un frame se saltó varios).
+  while (st.ticks < MEI_TICK_OFFSETS.length && elapsed >= MEI_TICK_OFFSETS[st.ticks]) {
+    applyMeiTick(player, enemies);
+    st.ticks += 1;
+  }
 }
 
 /* ---------- Animación placeholder de tajo ---------- */
@@ -385,9 +469,16 @@ export const Combat = {
   LIWEI_PUSH_CONE_RAD,
   LIWEI_KNOCKBACK,
   LIWEI_STUN,
+  MEI_TICK_DAMAGE,
+  MEI_RADIUS,
+  MEI_DURATION,
+  MEI_TICK_OFFSETS,
+  MEI_KNOCKUP,
+  MEI_JUMP_HEIGHT,
   FLOATER_CAP,
   tryAttack,
   trySpecial,
+  tickSpecials,
   tickAttackAnim,
   setSpecialHudName,
   updateSpecialHud,

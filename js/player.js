@@ -7,7 +7,7 @@
        update(dt, input, camera),
        dash(),              // impulso + i-frames 0.35 s, cooldown 1.2 s
        hp, maxHp, alive,
-       isInvulnerable(),    // true durante los i-frames del dash
+       isInvulnerable(),    // true durante i-frames (dash y Salto del Fénix de Mei)
        hero,                // definición del héroe (stats, special…)
        arenaRadius,         // radio de la arena (knockback del especial)
        comboStep,           // 0-3: paso actual de la cadena combo (Task 5)

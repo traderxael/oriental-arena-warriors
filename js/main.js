@@ -715,6 +715,7 @@ function animateArena() {
     if (arena.player) {
       arena.player.update(dt, readPlayerInput(), arena.camera);
       Combat.tickAttackAnim(arena.player, t);
+      Combat.tickSpecials(arena.player, enemies, t);
       updateCamera(dt, arena.camera, arena.player, arena, false);
       VFX.applyShake(arena.camera, dt);
       syncHpHud();
@@ -967,6 +968,8 @@ function bindUI() {
           VFX.addShake(0.25);
           if (arena.player.hero.id === 'liwei') {
             VFX.qiPush(arena.player.group.position, arena.player.group.rotation.y);
+          } else if (arena.player.hero.id === 'mei') {
+            VFX.phoenixKicks(arena.player.group.position, arena.player.group.rotation.y);
           }
         }
       }
