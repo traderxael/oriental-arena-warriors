@@ -46,7 +46,10 @@ window.__threeOk = true;
 
 var state = 'TITLE';
 
-let selectedHeroId = HEROES[0].id;
+// Héroe preseleccionado por URL (?hero=<id>): lo consumen los smoke tests E2E
+// y permite compartir un enlace directo a un guerrero. Id inválido → por defecto.
+const URL_HERO = URL_PARAMS.get('hero');
+let selectedHeroId = (URL_HERO && HEROES.some((h) => h.id === URL_HERO)) ? URL_HERO : HEROES[0].id;
 // Modo elegido en la pantalla de modos ('hordas' | 'supervivencia' | 'duelo').
 let selectedMode = 'hordas';
 let selectedMapId = 'coliseo';
