@@ -15,6 +15,11 @@
                                 (Ráfaga de Qi de Shen): viajan a 25 m/s y se
                                 desvanecen en 0.6 s. SOLO visuales: el daño
                                 es instantáneo en Combat.trySpecial.
+     VFX.spawnFireBurst(pos, [radius]) — explosión de fuego (Infierno
+                                Prohibido de Yan): anillo de 5.5 m + 80
+                                llamas ascendentes que se desvanecen en
+                                1.2 s. SOLO visual: el daño (burst +
+                                quemadura) lo aplica Combat.
      VFX.addShake(amount)     — acumula sacudida de cámara (tope 0.6)
      VFX.applyShake(cam, dt)  — offset decayente; llamar tras updateCamera
      VFX.clearTransient()     — limpia trail y shake al salir de partida
@@ -127,6 +132,13 @@ let qiTrailGeo = null;                       // cápsula de la estela compartida
 let qiSparkGeo = null;                       // 30 chispas compartidas a lo largo de +Z
 const qiProjectiles = [];
 
+/* ---------- Infierno Prohibido (Yan): explosión de fuego AoE ---------- */
+const FIRE_BURST_LIFE = 1.2;                 // s de vida de la explosión
+const FIRE_BURST_RADIUS = 5.5;               // m (igual que Combat.YAN_BURST_RADIUS)
+const FIRE_BURST_PARTICLES = 80;             // llamas ascendentes
+let fireRingGeo = null;                      // anillo unitario compartido (0.3 → 1), plano XZ
+const fireBursts = [];
+
 const VFX = {
   init(scene) {
     sceneRef = scene;
@@ -212,6 +224,32 @@ const VFX = {
       q.core.material.opacity = 0.9 * (1 - p);
       q.trail.material.opacity = 0.4 * (1 - p);
       q.sparks.material.opacity = 0.7 * (1 - p);
+    }
+    for (let i = fireBursts.length - 1; i >= 0; i -= 1) {
+      const b = fireBursts[i];
+      b.age += dt;
+      const p = b.age / b.life;
+      if (p >= 1) {
+        sceneRef.remove(b.group);
+        b.ring.material.dispose();
+        b.points.material.dispose();
+        b.points.geometry.dispose(); // el anillo es compartido: no se libera
+        fireBursts.splice(i, 1);
+        continue;
+      }
+      // Llamas ascendentes con gravedad suave (9.8 × 0.5 del plan).
+      const attr = b.points.geometry.attributes.position;
+      const arr = attr.array;
+      for (let j = 0; j < b.velocities.length; j += 1) {
+        const v = b.velocities[j];
+        arr[j * 3] += v.x * dt;
+        arr[j * 3 + 1] += v.y * dt;
+        arr[j * 3 + 2] += v.z * dt;
+        v.y -= 4.9 * dt;
+      }
+      attr.needsUpdate = true;
+      b.ring.material.opacity = 0.5 * (1 - p);
+      b.points.material.opacity = 0.8 * (1 - p);
     }
   },
   dashTrail(pos, dir) {
@@ -360,6 +398,68 @@ const VFX = {
       });
     }
   },
+  spawnFireBurst(pos, radius = FIRE_BURST_RADIUS) {
+    if (!sceneRef || !pos) return;
+    const r = Number(radius) > 0 ? Number(radius) : FIRE_BURST_RADIUS;
+    const cy = Number(pos.y) || 0;
+    if (!fireRingGeo) {
+      // Anillo unitario (0.3 → 1) acostado sobre el plano XZ; se escala al
+      // radio del burst. RingGeometry nace en XY; rotateX(-π/2) lo acuesta.
+      fireRingGeo = new THREE.RingGeometry(0.3, 1, 32);
+      fireRingGeo.rotateX(-Math.PI / 2);
+      fireRingGeo.userData = { shared: true };
+    }
+    const group = new THREE.Group();
+    // Anillo de fuego en el suelo (marcado por el radio del especial).
+    const ring = new THREE.Mesh(fireRingGeo, new THREE.MeshBasicMaterial({
+      color: '#ff6b1a',
+      transparent: true,
+      opacity: 0.5,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+    }));
+    ring.position.set(pos.x, cy + 0.02, pos.z);
+    ring.scale.setScalar(r);
+    // Llamas ascendentes: geometría POR instancia (posiciones/velocidades
+    // aleatorias alrededor del centro), material por instancia.
+    const count = FIRE_BURST_PARTICLES;
+    const positions = new Float32Array(count * 3);
+    const colors = new Float32Array(count * 3);
+    const velocities = [];
+    for (let i = 0; i < count; i += 1) {
+      const angle = Math.random() * Math.PI * 2;
+      const dist = Math.random() * r * 0.8;
+      positions[i * 3] = pos.x + Math.cos(angle) * dist;
+      positions[i * 3 + 1] = cy + 0.1;
+      positions[i * 3 + 2] = pos.z + Math.sin(angle) * dist;
+      const intensity = 0.5 + Math.random() * 0.5; // amarillo → naranja
+      colors[i * 3] = 1.0;
+      colors[i * 3 + 1] = intensity;
+      colors[i * 3 + 2] = 0.0;
+      velocities.push(new THREE.Vector3(
+        (Math.random() - 0.5) * 2,
+        3 + Math.random() * 5,
+        (Math.random() - 0.5) * 2
+      ));
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    const points = new THREE.Points(geo, new THREE.PointsMaterial({
+      size: 0.25,
+      transparent: true,
+      opacity: 0.8,
+      vertexColors: true,
+      depthWrite: false,
+      sizeAttenuation: true,
+      blending: THREE.AdditiveBlending,
+    }));
+    points.frustumCulled = false; // las posiciones suben: el bounding inicial no sirve
+    group.add(ring, points);
+    sceneRef.add(group);
+    fireBursts.push({ group, ring, points, velocities, age: 0, life: FIRE_BURST_LIFE });
+  },
   addShake(amount) {
     shake = Math.min(0.6, shake + Math.max(0, Number(amount) || 0));
   },
@@ -393,10 +493,19 @@ const VFX = {
       q.sparks.material.dispose();
     }
     qiProjectiles.length = 0;
+    for (const b of fireBursts) {
+      sceneRef && sceneRef.remove(b.group);
+      b.ring.material.dispose();
+      b.points.material.dispose();
+      b.points.geometry.dispose(); // el anillo es compartido: no se libera
+    }
+    fireBursts.length = 0;
     shake = 0;
   },
   /** Sólo para depuración/tests: cuántos proyectiles de qi vivos hay ahora. */
   qiProjectileCount() { return qiProjectiles.length; },
+  /** Sólo para depuración/tests: cuántas explosiones de fuego vivas hay ahora. */
+  fireBurstCount() { return fireBursts.length; },
 };
 
 export { VFX };

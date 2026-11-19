@@ -974,6 +974,10 @@ function bindUI() {
             // Ráfaga de Qi: el daño ya es instantáneo en Combat.trySpecial;
             // aquí sólo nacen los 3 proyectiles visuales (viajan en VFX.update).
             VFX.qiBarrage(arena.player.group.position, arena.player.group.rotation.y);
+          } else if (arena.player.hero.id === 'yan') {
+            // Infierno Prohibido: el daño (burst + quemadura) es de Combat;
+            // aquí sólo nace la explosión de fuego visual (avanza en VFX.update).
+            VFX.spawnFireBurst(arena.player.group.position);
           }
         }
       }

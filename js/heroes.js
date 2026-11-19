@@ -1,8 +1,8 @@
 /* ============================================================
-   heroes.js — Héroes jugables: Akane, Goro, Tsuki, Li Wei, Mei y Shen
+   heroes.js — Héroes jugables: Akane, Goro, Tsuki, Li Wei, Mei, Shen y Yan
 
    Interfaz pública:
-     HEROES            — array con los 6 héroes completos:
+     HEROES            — array con los 7 héroes completos:
                          { id, name, theme, weapon, story, epithet, desc,
                            kanji, stats: { hp, speed, damage, range,
                                            comboWindow, fuerza, velocidad,
@@ -16,6 +16,7 @@
      buildLiWei()      — monje de Shaolin procedural con túnica naranja y báculo
     buildMei()        — luchadora de wushu procedural con espadas de mariposa duales
      buildShen()       — cultivador xianxia procedural con espada de qi flotante
+     buildYan()        — alquimista procedural con talismanes de fuego orbitando
 
    Arma: si existe assets/props/katana.glb se carga vía Assets.loadGLB
    (que nunca rechaza: cae a la katana/odachi procedural) y sustituye
@@ -737,6 +738,174 @@ function buildShen() {
   return g;
 }
 
+/* ---------- Yan: Alquimista rebelde, talismanes de fuego ---------- */
+function buildYan() {
+  const g = new THREE.Group();
+  g.name = 'hero:yan';
+
+  const C = {
+    robe: '#8b2e1a',      // rojo oscuro alquimista
+    robeDark: '#5a1a10',
+    gold: '#d4af37',
+    black: '#1a1a1a',
+    skin: '#d9a97c',
+    fire: '#ff6b1a',
+    fireBright: '#ffaa00',
+    paper: '#f0e6d0',     // papel talismán
+  };
+
+  // Piernas: ropas con cinturones de talismanes
+  g.add(buildLegs(0.74, 0.09, C.robeDark, '#3a2a2a'));
+  // Talismanes en muslos
+  [-1, 1].forEach((side) => {
+    for (let i = 0; i < 3; i++) {
+      const talisman = new THREE.Mesh(
+        new THREE.BoxGeometry(0.06, 0.1, 0.008),
+        new THREE.MeshStandardMaterial({ color: C.paper, roughness: 0.8 })
+      );
+      talisman.position.set(side * 0.14, 0.5 + i * 0.12, 0.12);
+      talisman.rotation.z = side * 0.1;
+      talisman.castShadow = true; talisman.receiveShadow = true;
+      const seal = new THREE.Mesh(
+        new THREE.BoxGeometry(0.04, 0.04, 0.01),
+        new THREE.MeshStandardMaterial({ color: C.fire, roughness: 0.3, emissive: C.fire, emissiveIntensity: 0.3 })
+      );
+      seal.position.set(0, 0, 0.01);
+      seal.castShadow = false; seal.receiveShadow = false;
+      talisman.add(seal);
+      g.add(talisman);
+    }
+  });
+
+  // Torso: túnica con diagramas alquímicos
+  const torsoY = 1.08;
+  g.add(buildTorso(C.robe, 0.22, 0.28, 0.6, torsoY));
+  const diagram = new THREE.Mesh(
+    new THREE.RingGeometry(0.08, 0.14, 8),
+    new THREE.MeshStandardMaterial({ color: C.gold, roughness: 0.3, metalness: 0.5, side: THREE.DoubleSide })
+  );
+  diagram.rotation.x = -Math.PI / 2;
+  diagram.position.set(0, torsoY + 0.1, 0.23);
+  diagram.castShadow = true; diagram.receiveShadow = true;
+  g.add(diagram);
+  const belt = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.26, 0.27, 0.08, 12),
+    new THREE.MeshStandardMaterial({ color: C.black, roughness: 0.6 })
+  );
+  belt.position.y = 0.8;
+  belt.castShadow = true; belt.receiveShadow = true;
+  g.add(belt);
+
+  // Brazos: mangas con brazaletes de talismanes
+  [-1, 1].forEach((side) => {
+    const sleeve = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.075, 0.09, 0.32, 8),
+      new THREE.MeshStandardMaterial({ color: C.robe, roughness: 0.65 })
+    );
+    sleeve.position.set(side * 0.3, 1.16, 0);
+    sleeve.rotation.z = side * 0.25;
+    sleeve.castShadow = true; sleeve.receiveShadow = true;
+    const bracer = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.07, 0.07, 0.08, 10),
+      new THREE.MeshStandardMaterial({ color: C.gold, roughness: 0.3, metalness: 0.7 })
+    );
+    bracer.position.set(side * 0.35, 0.88, 0);
+    bracer.castShadow = true; bracer.receiveShadow = true;
+    g.add(sleeve, bracer);
+  });
+
+  // Cabeza: cabello medio + pendientes de talismán
+  g.add(buildHead(C.skin, 1.5, 0.155));
+  const hair = new THREE.Mesh(
+    new THREE.SphereGeometry(0.17, 12, 10),
+    new THREE.MeshStandardMaterial({ color: '#2a2a2a', roughness: 0.4 })
+  );
+  hair.scale.set(1, 0.85, 1);
+  hair.position.y = 1.55;
+  hair.castShadow = true; hair.receiveShadow = true;
+  g.add(hair);
+  [-1, 1].forEach((side) => {
+    const earring = new THREE.Mesh(
+      new THREE.BoxGeometry(0.025, 0.06, 0.01),
+      new THREE.MeshStandardMaterial({ color: C.paper, roughness: 0.8 })
+    );
+    earring.position.set(side * 0.18, 1.48, 0.1);
+    earring.castShadow = true; earring.receiveShadow = true;
+    const seal = new THREE.Mesh(
+      new THREE.BoxGeometry(0.018, 0.018, 0.012),
+      new THREE.MeshStandardMaterial({ color: C.fire, roughness: 0.2, emissive: C.fire, emissiveIntensity: 0.5 })
+    );
+    seal.position.set(0, 0, 0.01);
+    seal.castShadow = false; seal.receiveShadow = false;
+    earring.add(seal);
+    g.add(earring);
+  });
+
+  // Talismanes flotando alrededor (3 orbitando)
+  const talismanOrbit = new THREE.Group();
+  talismanOrbit.name = 'talismans';
+  for (let i = 0; i < 3; i++) {
+    const angle = (i / 3) * Math.PI * 2;
+    const t = new THREE.Mesh(
+      new THREE.BoxGeometry(0.08, 0.14, 0.01),
+      new THREE.MeshStandardMaterial({
+        color: C.paper, roughness: 0.7,
+        emissive: C.fire, emissiveIntensity: 0.2,
+      })
+    );
+    t.position.set(Math.cos(angle) * 0.5, 1.3, Math.sin(angle) * 0.5);
+    t.rotation.y = angle;
+    t.castShadow = true; t.receiveShadow = true;
+    const seal = new THREE.Mesh(
+      new THREE.BoxGeometry(0.05, 0.05, 0.012),
+      new THREE.MeshStandardMaterial({ color: C.fire, roughness: 0.2, emissive: C.fire, emissiveIntensity: 0.4 })
+    );
+    seal.position.set(0, 0, 0.012);
+    seal.castShadow = false; seal.receiveShadow = false;
+    t.add(seal);
+    t.userData = { baseAngle: angle, radius: 0.5, height: 1.3 };
+    talismanOrbit.add(t);
+  }
+  g.add(talismanOrbit);
+
+  // Arma: talismán principal en mano derecha (lanza talismanes). El pivote
+  // nace con la katana procedural; se libera y se sustituye por el talismán
+  // (sin GLB: attachWeaponGLB no se llama aquí, igual que Li Wei/Mei/Shen).
+  const weapon = createWeaponPivot(0.5, 0.4, 0.95, 0.08, -0.5);
+  const holder = weapon.getObjectByName('weapon');
+  if (holder) {
+    Assets.disposeObject(holder);
+    holder.clear();
+    const mainTalisman = new THREE.Mesh(
+      new THREE.BoxGeometry(0.1, 0.18, 0.012),
+      new THREE.MeshStandardMaterial({ color: C.paper, roughness: 0.7 })
+    );
+    mainTalisman.position.y = 0.09;
+    mainTalisman.castShadow = true; mainTalisman.receiveShadow = true;
+    const bigSeal = new THREE.Mesh(
+      new THREE.BoxGeometry(0.07, 0.07, 0.015),
+      new THREE.MeshStandardMaterial({ color: C.fireBright, roughness: 0.2, emissive: C.fireBright, emissiveIntensity: 0.5 })
+    );
+    bigSeal.position.set(0, 0, 0.015);
+    bigSeal.castShadow = false; bigSeal.receiveShadow = false;
+    mainTalisman.add(bigSeal);
+    holder.add(mainTalisman);
+  }
+  g.add(weapon);
+
+  // Sombras en todo menos en los sellos de fuego emisivos (energía pura,
+  // mismo criterio que la espada de qi de Shen). Nota: el brief comprobaba
+  // !emissiveIntensity, que siempre es 1 por defecto en MeshStandardMaterial
+  // (no-op); se comprueba el color emisivo real. El papel orbital (emissive
+  // 0.2) conserva su castShadow=true explícito: es papel físico, no energía.
+  g.traverse((n) => {
+    if (n.isMesh && !(n.material.emissive && n.material.emissive.getHex() !== 0x000000)) {
+      n.castShadow = true; n.receiveShadow = true;
+    }
+  });
+  return g;
+}
+
 /* ---------- HEROES ---------- */
 
 const HEROES = [
@@ -848,9 +1017,27 @@ const HEROES = [
     colors: { primary: '#2d5a8a', secondary: '#1a1a1a', accent: '#4ecdc4', skin: '#d9a97c' },
     builder: buildShen,
   },
+  {
+    id: 'yan',
+    name: 'Yan',
+    theme: 'Cultivador',
+    weapon: 'Talismanes de fuego',
+    epithet: 'La Alquimista Proscrita',
+    desc: 'Burst AoE de fuego devastador. Lento pero cada especial limpia la arena.',
+    kanji: '炎',
+    story: 'Alquimista rebelde que dominó las llamas prohibidas del Fénix Negro. Sus talismanes arden con fuego que no apaga el agua. Huye de su pasado, pero el fuego la sigue a donde vaya.',
+    stats: { hp: 120, speed: 4.2, damage: 28, range: 2.5, comboWindow: 0.7, fuerza: 85, velocidad: 38, defensa: 70 },
+    special: {
+      name: 'Infierno Prohibido',
+      cooldown: 14,
+      desc: 'Explosión de fuego radio 5.5 m: 52 daño + quemadura 3s + knockback, limpia oleadas',
+    },
+    colors: { primary: '#8b2e1a', secondary: '#1a1a1a', accent: '#ff6b1a', skin: '#d9a97c' },
+    builder: buildYan,
+  },
 ];
 
-export { HEROES, buildAkane, buildGoro, buildTsuki, buildLiWei, buildMei, buildShen };
+export { HEROES, buildAkane, buildGoro, buildTsuki, buildLiWei, buildMei, buildShen, buildYan };
 export default HEROES;
 
 // Acceso global de sólo lectura para depuración.

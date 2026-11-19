@@ -1128,3 +1128,338 @@ test('VFX.qiBarrage: clearTransient retira proyectiles vivos (fin de partida)', 
   assert.equal(added.length, 0, 'limpieza al salir de partida');
   assert.doesNotThrow(() => VFX.update(0.1, 1), 'update inocuo tras la limpieza');
 });
+
+/* ---------- Yan (Task 4): alquimista + talismanes de fuego + Infierno Prohibido ----------
+   Adaptaciones del brief (mismo criterio que las notas de Mei/Shen en Tasks 2-3):
+   - El test del brief pedía castShadow/receiveShadow en TODAS las mallas,
+     pero el builder deja los sellos de fuego emisivos sin sombra a propósito
+     (energía pura, como la espada de qi de Shen). El papel de los talismanes
+     orbitales (emissiveIntensity 0.2) sí es físico y proyecta sombra. Se
+     verifica la intención real: sellos (emissiveIntensity >= 0.3) sin sombra,
+     el resto con sombra.
+   - enemy.takeDamage(52, player, knockback) no existe en enemies.js (sólo
+     takeDamage(n)): se usa la API de daño de Combat (dealDamage) y el
+     knockback es un empujón radial inmediato de 8 m con clamp de arena
+     (mismo patrón que Goro/Li Wei; el 8 sale del multiplyScalar(8) del brief).
+   - enemy.applyBurn?.(3) no existe: la quemadura la gestiona Combat con
+     campos en el enemigo (burnUntil/burnNextTick/burnTickDamage, mismo
+     patrón que el stun de Li Wei) y la ticknea tickSpecials por frame:
+     3 ticks de 5 daño en t+1/t+2/t+3 (15 total = 5 dps × 3 s).
+   - El VFX del brief (spawnFireBurst(scene, ...) + updateFireBursts sueltos)
+     se adapta al patrón de la casa (qiPush/phoenixKicks/qiBarrage): método
+     VFX.spawnFireBurst(pos), geometría de anillo compartida + materiales por
+     instancia, avance en VFX.update y limpieza en clearTransient. */
+
+function yanHero() {
+  return HEROES.find((h) => h.id === 'yan');
+}
+
+test('Yan hero exists with correct structure and AoE special', () => {
+  const yan = yanHero();
+  assert.ok(yan, 'yan debe existir en HEROES');
+  assert.equal(yan.name, 'Yan');
+  assert.equal(yan.theme, 'Cultivador');
+  assert.equal(yan.weapon, 'Talismanes de fuego');
+  assert.equal(yan.epithet, 'La Alquimista Proscrita');
+  assert.equal(yan.kanji, '炎');
+  for (const key of ['hp', 'speed', 'damage', 'range', 'comboWindow', 'fuerza', 'velocidad', 'defensa']) {
+    assert.equal(typeof yan.stats[key], 'number', `stats.${key} debe ser numérico`);
+    assert.ok(Number.isFinite(yan.stats[key]), `stats.${key} finito`);
+  }
+  assert.deepEqual(yan.stats, { hp: 120, speed: 4.2, damage: 28, range: 2.5, comboWindow: 0.7, fuerza: 85, velocidad: 38, defensa: 70 });
+  assert.equal(yan.special.name, 'Infierno Prohibido');
+  assert.equal(yan.special.cooldown, 14);
+  assert.match(yan.special.desc, /5\.5 m/);
+  assert.match(yan.special.desc, /52 daño/);
+  assert.match(yan.special.desc, /quemadura 3s/);
+  assert.equal(typeof yan.builder, 'function');
+});
+
+test('Yan builder returns valid THREE.Group with orbiting talismans', () => {
+  const group = yanHero().builder();
+  assert.ok(group instanceof THREE.Group);
+  assert.equal(group.name, 'hero:yan');
+  // 3 talismanes orbitando (papel + sello de fuego emisivo), con userData de órbita.
+  const orbit = group.getObjectByName('talismans');
+  assert.ok(orbit, 'grupo de talismanes orbitales presente');
+  assert.equal(orbit.children.length, 3, '3 talismanes orbitando');
+  orbit.children.forEach((t, i) => {
+    assert.ok(t.isMesh);
+    assert.equal(t.userData.radius, 0.5);
+    assert.equal(t.userData.height, 1.3);
+    assert.ok(Math.abs(t.userData.baseAngle - (i / 3) * Math.PI * 2) < 1e-9);
+    assert.ok(Math.abs(Math.hypot(t.position.x, t.position.z) - 0.5) < 1e-6, 'en el anillo de 0.5 m');
+    const seal = t.children.find((c) => c.isMesh);
+    assert.ok(seal, 'sello de fuego sobre el papel');
+    assert.equal(seal.material.emissive.getHex(), 0xff6b1a, 'sello emisivo naranja fuego');
+    assert.ok(seal.material.emissiveIntensity > 0);
+  });
+  // Arma 100% procedural: talismán principal en el pivote, sin katana ni GLB.
+  const weapon = group.getObjectByName('weapon');
+  assert.ok(weapon, 'pivote de arma presente');
+  assert.equal(weapon.userData.weaponLength, 0.5);
+  assert.equal(weapon.children.length, 1, 'sólo el talismán principal, sin fallback katana');
+  const mainTalisman = weapon.children[0];
+  assert.ok(mainTalisman.isMesh);
+  assert.equal(mainTalisman.material.color.getHex(), 0xf0e6d0, 'papel talismán');
+  const bigSeal = mainTalisman.children.find((c) => c.isMesh);
+  assert.ok(bigSeal, 'sello grande emisivo');
+  assert.equal(bigSeal.material.emissive.getHex(), 0xffaa00, 'sello fuego brillante');
+  // Sombras: sellos de fuego (energía) sin sombra; papel y cuerpo con sombra.
+  let meshes = 0;
+  let seals = 0;
+  group.traverse((n) => {
+    if (!n.isMesh) return;
+    meshes += 1;
+    const isSeal = n.material.emissive && n.material.emissive.getHex() !== 0x000000
+      && n.material.emissiveIntensity >= 0.3;
+    if (isSeal) {
+      seals += 1;
+      assert.equal(n.castShadow, false, 'los sellos de fuego no proyectan sombra');
+      assert.equal(n.receiveShadow, false);
+    } else {
+      assert.equal(n.castShadow, true, 'castShadow en el resto de mallas');
+      assert.equal(n.receiveShadow, true, 'receiveShadow en el resto de mallas');
+    }
+  });
+  assert.ok(meshes > 0, 'el builder debe producir mallas');
+  assert.ok(seals >= 8, 'sellos en muslos, pendientes, órbita y arma');
+});
+
+test('Yan builder respeta el presupuesto de 25k triángulos', () => {
+  const group = yanHero().builder();
+  let tris = 0;
+  group.traverse((n) => {
+    if (n.isMesh && n.geometry) {
+      const g = n.geometry;
+      tris += g.index ? g.index.count / 3 : ((g.getAttribute('position') || {}).count || 0) / 3;
+    }
+  });
+  assert.ok(tris > 0 && tris <= 25000, `triángulos=${tris} debe estar en (0, 25000]`);
+});
+
+test('Infierno Prohibido: burst radial 5.5 m — 52 daño 360° + knockback 8 m, cooldown 14 s', () => {
+  const player = mockPlayer(yanHero());
+  const front = mockEnemy(0, 3);
+  const behind = mockEnemy(0, -2);
+  const near = mockEnemy(0, 5.4);
+  const far = mockEnemy(0, 5.6);
+  const ok = Combat.trySpecial(player, [front, behind, near, far], 10);
+  assert.equal(ok, true);
+  assert.equal(front.hp, 48, '52 de daño');
+  assert.equal(behind.hp, 48, 'el radio es 360°: también golpea detrás');
+  assert.equal(near.hp, 48, 'a 5.4 m alcanza');
+  assert.equal(far.hp, 100, 'a 5.6 m no alcanza');
+  assert.ok(Math.abs(front.group.position.z - 11) < 1e-6, 'empujón radial 8 m (3 → 11)');
+  assert.ok(Math.abs(behind.group.position.z - -10) < 1e-6, 'empujón radial hacia atrás (-2 → -10)');
+  assert.equal(front.stunnedUntil, 0, 'Yan no aturde');
+  assert.equal(player.specialCooldownUntil, 24, 'cooldown de 14 s');
+});
+
+test('Infierno Prohibido: quemadura 3 s — 3 ticks de 5 daño (15 total) vía tickSpecials', () => {
+  const player = mockPlayer(yanHero());
+  const enemy = mockEnemy(0, 3, 200);
+  Combat.trySpecial(player, [enemy], 0);
+  assert.equal(enemy.hp, 148, '52 de daño instantáneo del burst');
+  assert.equal(enemy.burnUntil, 3, 'quemadura hasta t + 3 s');
+  Combat.tickSpecials(player, [enemy], 0.5);
+  assert.equal(enemy.hp, 148, 'aún no hay tick (0.5 < 1)');
+  Combat.tickSpecials(player, [enemy], 1);
+  assert.equal(enemy.hp, 143, 'tick 1: 5 de daño');
+  Combat.tickSpecials(player, [enemy], 2);
+  assert.equal(enemy.hp, 138, 'tick 2: 5 de daño');
+  Combat.tickSpecials(player, [enemy], 3);
+  assert.equal(enemy.hp, 133, 'tick 3: 15 de daño total por quemadura');
+  Combat.tickSpecials(player, [enemy], 3.5);
+  Combat.tickSpecials(player, [enemy], 5);
+  assert.equal(enemy.hp, 133, 'no hay ticks tras expirar la quemadura (3 s)');
+});
+
+test('Infierno Prohibido: un frame saltado recupera los ticks pendientes de la quemadura', () => {
+  const player = mockPlayer(yanHero());
+  const enemy = mockEnemy(0, 3, 200);
+  Combat.trySpecial(player, [enemy], 0);
+  Combat.tickSpecials(player, [enemy], 2.5); // se saltó el tick de t+1 y t+2
+  assert.equal(enemy.hp, 138, 'recupera 2 ticks (10 de daño)');
+  Combat.tickSpecials(player, [enemy], 3);
+  assert.equal(enemy.hp, 133, 'tick 3 aplicado una sola vez');
+});
+
+test('Infierno Prohibido: la quemadura solo se aplica a supervivientes del burst', () => {
+  const player = mockPlayer(yanHero());
+  const enemy = mockEnemy(0, 3, 52); // muere con el burst exacto
+  Combat.trySpecial(player, [enemy], 0);
+  assert.equal(enemy.hp, 0);
+  assert.equal(enemy.alive, false);
+  assert.ok(!enemy.burnUntil, 'un enemigo muerto por el burst no queda quemándose');
+  Combat.tickSpecials(player, [enemy], 1);
+  Combat.tickSpecials(player, [enemy], 2);
+  assert.equal(enemy.hp, 0, 'sin daño póstumo ni resurrección');
+});
+
+test('Infierno Prohibido: la quemadura se refresca al reaplicar el burst', () => {
+  const player = mockPlayer(yanHero());
+  const enemy = mockEnemy(0, 3, 300);
+  Combat.trySpecial(player, [enemy], 0); // until 3, ticks en 1/2/3
+  Combat.tickSpecials(player, [enemy], 1); // tick 1 → next 2
+  enemy.group.position.set(0, 0, 3); // el knockback lo dejó a 11 m: vuelve al radio
+  const player2 = mockPlayer(yanHero());
+  Combat.trySpecial(player2, [enemy], 2); // refresca: until 5
+  assert.equal(enemy.burnUntil, 5, 'la duración se refresca a t + 3');
+  Combat.tickSpecials(player, [enemy], 3);
+  Combat.tickSpecials(player, [enemy], 4);
+  Combat.tickSpecials(player, [enemy], 5);
+  assert.equal(enemy.hp, 300 - 52 - 5 - 52 - 15, 'burst×2 + 4 ticks de 5');
+  Combat.tickSpecials(player, [enemy], 6);
+  assert.equal(enemy.hp, 300 - 52 - 5 - 52 - 15, 'no hay ticks tras el nuevo límite');
+});
+
+test('Infierno Prohibido: el daño (burst y quemadura) escala con damageMult', () => {
+  const player = mockPlayer(yanHero());
+  player.damageMult = 2;
+  const enemy = mockEnemy(0, 3, 300);
+  Combat.trySpecial(player, [enemy], 0);
+  assert.equal(enemy.hp, 196, '52 × 2 = 104');
+  Combat.tickSpecials(player, [enemy], 1);
+  Combat.tickSpecials(player, [enemy], 2);
+  Combat.tickSpecials(player, [enemy], 3);
+  assert.equal(enemy.hp, 166, 'quemadura 5 × 2 × 3 = 30');
+});
+
+test('Infierno Prohibido: knockback limitado al borde de la arena', () => {
+  const player = mockPlayer(yanHero(), { arenaRadius: 6 });
+  const enemy = mockEnemy(0, 3.5); // dentro del radio (≤ 5.5 m)
+  Combat.trySpecial(player, [enemy], 0);
+  // 3.5 + 8 = 11.5 → clamp a arenaRadius - 0.7 = 5.3 (mismo criterio que Goro/Li Wei)
+  assert.ok(Math.abs(enemy.group.position.z - 5.3) < 1e-6, `z=${enemy.group.position.z}`);
+  assert.equal(enemy.hp, 48, 'el daño alcanza aunque el empuje se clampe');
+});
+
+test('Infierno Prohibido: cooldown y jugador muerto bloquean el especial', () => {
+  const player = mockPlayer(yanHero());
+  const e1 = mockEnemy(0, 3);
+  assert.equal(Combat.trySpecial(player, [e1], 10), true);
+  const e2 = mockEnemy(0, 3);
+  assert.equal(Combat.trySpecial(player, [e2], 15), false, 'en cooldown no ejecuta');
+  assert.equal(e2.hp, 100);
+  assert.equal(Combat.trySpecial(player, [e2], 24), true, 'listo tras 14 s');
+  assert.equal(e2.hp, 48);
+  const dead = mockPlayer(yanHero());
+  dead.alive = false;
+  assert.equal(Combat.trySpecial(dead, [mockEnemy(0, 3)], 30), false);
+});
+
+test('Infierno Prohibido: no deja estado de Mei; tickSpecials inocuo sin quemadura', () => {
+  const player = mockPlayer(yanHero());
+  const enemy = mockEnemy(0, 3);
+  Combat.trySpecial(player, [enemy], 0);
+  assert.ok(!player.meiSpecial, 'Yan no deja estado de especial de Mei');
+  assert.equal(player.group.position.y, 0, 'Yan no salta');
+  const fresh = mockEnemy(0, 3);
+  assert.doesNotThrow(() => Combat.tickSpecials(player, [fresh], 0.5));
+  assert.equal(fresh.hp, 100, 'un enemigo no alcanzado no se quema');
+  assert.doesNotThrow(() => Combat.tickSpecials(null, [enemy], 1));
+});
+
+test('Infierno Prohibido: la quemadura sigue tickeando tras la muerte del jugador', () => {
+  const player = mockPlayer(yanHero());
+  const enemy = mockEnemy(0, 3, 200);
+  Combat.trySpecial(player, [enemy], 0);
+  player.alive = false; // el fuego no depende de que la alquimista siga en pie
+  Combat.tickSpecials(player, [enemy], 1);
+  Combat.tickSpecials(player, [enemy], 2);
+  Combat.tickSpecials(player, [enemy], 3);
+  assert.equal(enemy.hp, 133, 'los 3 ticks de quemadura se aplican igual');
+});
+
+test('Infierno Prohibido: la quemadura mata por DoT — el tick final es letal', () => {
+  const player = mockPlayer(yanHero());
+  const enemy = mockEnemy(0, 3, 60); // 52 del burst → 8 hp; tick 1 (5) → 3; tick 2 (5) → muere
+  Combat.trySpecial(player, [enemy], 0);
+  assert.equal(enemy.hp, 8);
+  Combat.tickSpecials(player, [enemy], 1);
+  assert.equal(enemy.hp, 3);
+  Combat.tickSpecials(player, [enemy], 2);
+  assert.equal(enemy.hp, 0, 'la quemadura remata al enemigo');
+  assert.equal(enemy.alive, false);
+  Combat.tickSpecials(player, [enemy], 3);
+  assert.equal(enemy.hp, 0, 'sin ticks sobre un muerto');
+});
+
+test('Infierno Prohibido: integración con Enemies.spawn — daño real y quemadura', () => {
+  const scene = new THREE.Scene();
+  const map = { spawnPoints: [new THREE.Vector3(6, 0, 6)], radius: 38 };
+  const enemy = Enemies.spawn('brute', 1, map, scene); // 220 hp en oleada 1
+  enemy.group.position.set(0, 0, 3);
+  const player = mockPlayer(yanHero());
+  Combat.trySpecial(player, [enemy], 2);
+  assert.equal(enemy.hp, 168, '52 de daño sobre el enemigo real');
+  assert.ok(Math.abs(enemy.group.position.z - 11) < 1e-6, 'knockback real de 8 m');
+  Combat.tickSpecials(player, [enemy], 3);
+  Combat.tickSpecials(player, [enemy], 4);
+  Combat.tickSpecials(player, [enemy], 5);
+  assert.equal(enemy.hp, 153, '15 de daño por quemadura vía takeDamage(n)');
+});
+
+test('Yan ataque básico: alcance de 2.5 m desde stats', () => {
+  const player = mockPlayer(yanHero());
+  const inRange = mockEnemy(0, 2);
+  const outOfRange = mockEnemy(0, 3);
+  const res = Combat.tryAttack(player, [inRange, outOfRange], 0);
+  assert.equal(res.hits.length, 1, 'sólo el enemigo a 2 m');
+  assert.equal(inRange.hp, 72, '28 de daño base (combo 1)');
+  assert.equal(outOfRange.hp, 100, 'más allá de 2.5 m no alcanza');
+});
+
+test('VFX.spawnFireBurst: anillo de fuego + partículas que se desvanecen y se retiran (1.2 s)', () => {
+  const added = [];
+  const scene = {
+    add: (o) => added.push(o),
+    remove: (o) => { const i = added.indexOf(o); if (i >= 0) added.splice(i, 1); },
+  };
+  VFX.init(scene);
+  VFX.spawnFireBurst({ x: 1, z: 2 });
+  assert.equal(added.length, 1, 'añade un grupo de explosión a la escena');
+  const burst = added[0];
+  assert.ok(burst.isGroup);
+  const ring = burst.children.find((c) => c.isMesh);
+  const points = burst.children.find((c) => c.isPoints);
+  assert.ok(ring, 'anillo de fuego en el suelo');
+  assert.ok(Math.abs(ring.scale.x - 5.5) < 1e-6, 'anillo del radio del burst (5.5 m)');
+  assert.equal(ring.position.x, 1);
+  assert.equal(ring.position.z, 2);
+  assert.ok(ring.material.depthWrite === false, 'sin escritura de profundidad');
+  assert.ok(points, 'partículas de llama');
+  assert.equal(points.geometry.getAttribute('position').count, 80, '80 partículas');
+  assert.equal(points.material.vertexColors, true, 'colores por partícula (amarillo→naranja)');
+  const y0 = points.geometry.getAttribute('position').getY(0);
+  const o0 = ring.material.opacity;
+  VFX.update(0.1, 1);
+  assert.ok(ring.material.opacity < o0, 'el anillo se desvanece');
+  assert.ok(points.material.opacity < 0.8, 'las partículas se desvanecen');
+  assert.ok(points.geometry.getAttribute('position').getY(0) > y0, 'las llamas suben');
+  VFX.update(1.2, 2.2); // vida superada (1.2 s)
+  assert.equal(added.length, 0, 'retirado de la escena al expirar');
+  assert.equal(VFX.fireBurstCount(), 0);
+  VFX.clearTransient();
+});
+
+test('VFX.spawnFireBurst: anillo compartido entre bursts y clearTransient limpia vivos', () => {
+  const added = [];
+  const scene = {
+    add: (o) => added.push(o),
+    remove: (o) => { const i = added.indexOf(o); if (i >= 0) added.splice(i, 1); },
+  };
+  VFX.init(scene);
+  VFX.spawnFireBurst({ x: 0, z: 0 });
+  VFX.spawnFireBurst({ x: 4, z: 4 });
+  assert.equal(added.length, 2);
+  const ringA = added[0].children.find((c) => c.isMesh);
+  const ringB = added[1].children.find((c) => c.isMesh);
+  assert.equal(ringA.geometry, ringB.geometry, 'geometría de anillo compartida');
+  assert.notEqual(ringA.material, ringB.material, 'materiales por instancia');
+  VFX.clearTransient();
+  assert.equal(added.length, 0, 'limpieza al salir de partida');
+  assert.equal(VFX.fireBurstCount(), 0);
+  assert.doesNotThrow(() => VFX.update(0.1, 1), 'update inocuo tras la limpieza');
+});

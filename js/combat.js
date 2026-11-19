@@ -31,10 +31,18 @@
        el solape de dos rayos acumula ambos impactos). Daño instantáneo,
        sin knockback ni stun; los proyectiles visuales viajan en VFX
        (qiBarrage, lanzado desde main.js) y no dañan al contacto.
+       Yan «Infierno Prohibido»: explosión de fuego 360° radio 5.5 m,
+       52 daño instantáneo + knockback de 8 m (mismo clamp de arena que
+       Goro/Li Wei) + quemadura de 3 s a los supervivientes: 3 ticks de
+       5 daño (15 total, 5 dps) que aplica Combat.tickSpecials por frame
+       (burnUntil/burnNextTick/burnTickDamage en el enemigo, mismo patrón
+       que el stun de Li Wei). La explosión visual la lanza VFX.spawnFireBurst
+       desde main.js y no daña al contacto.
        Cooldown por héroe (hero.special.cooldown). Devuelve false si
        está en cooldown o el jugador está muerto.
      Combat.tickSpecials(player, enemies, now) — avanza especiales
-       temporizados (Salto del Fénix); llamar cada frame en PLAY.
+       temporizados (quemadura de Yan y Salto del Fénix de Mei); llamar
+       cada frame en PLAY.
      Combat.updateSpecialHud(player, now) — refresca #hud-special
      Combat.setSpecialHudName(hero)          — nombre del especial en #hud-special
      Combat.spawnDamageFloater(scene, pos, text, opts)
@@ -75,6 +83,12 @@ const SHEN_FAN_RAD = (30 * Math.PI) / 180; // abanico total de 30° (-15°/0°/+
 const SHEN_PROJECTILE_DAMAGE = 38;     // daño por proyectil impactado
 const SHEN_RANGE = 14;                 // m de alcance de cada proyectil
 const SHEN_RAY_CONE_RAD = Math.acos(0.98); // cono estrecho por rayo (~11.5°): dot > 0.98 del plan
+const YAN_BURST_RADIUS = 5.5;          // m, 360° alrededor del jugador
+const YAN_BURST_DAMAGE = 52;           // daño instantáneo del burst
+const YAN_BURN_DURATION = 3;           // s de quemadura (DoT)
+const YAN_BURN_DPS = 5;                // daño/s de la quemadura (15 total en 3 s)
+const YAN_BURN_TICK = 1;               // s entre ticks de quemadura (3 ticks de 5)
+const YAN_KNOCKBACK = 8;               // m de empujón inmediato (clamp de arena)
 const FLOATER_CAP = 20;
 const FLOATER_LIFE = 0.95;             // s
 const FLOATER_RISE = 1.7;              // m/s
@@ -188,7 +202,8 @@ function tryAttack(player, enemies, now) {
  * Especial (Q). Devuelve true si se ejecutó, false si está en cooldown/muerto.
  * Akane: línea de 8 m al frente · Goro: giro 360° con knockback · Tsuki: línea
  * corta de 5.2 m · Li Wei: cono de 120° a 4 m con knockback de 6 m y stun ·
- * Shen: 3 proyectiles en abanico de 30° a 14 m, 38 daño cada uno (instantáneo).
+ * Shen: 3 proyectiles en abanico de 30° a 14 m, 38 daño cada uno (instantáneo) ·
+ * Yan: burst 360° de 5.5 m, 52 daño + knockback de 8 m + quemadura 3 s.
  */
 function trySpecial(player, enemies, now) {
   if (!player || !player.alive || !player.hero) return false;
@@ -205,6 +220,7 @@ function trySpecial(player, enemies, now) {
   const isLiWei = player.hero.id === 'liwei';
   const isMei = player.hero.id === 'mei';
   const isShen = player.hero.id === 'shen';
+  const isYan = player.hero.id === 'yan';
 
   player.specialCooldownUntil = t + cooldown;
   player.swingStart = t;
@@ -258,6 +274,8 @@ function trySpecial(player, enemies, now) {
     let hit = false;
     if (isGoro) {
       hit = dist <= GORO_SPIN_RADIUS;
+    } else if (isYan) {
+      hit = dist <= YAN_BURST_RADIUS;
     } else if (isLiWei) {
       // Cono frontal de 120°: mismo criterio angular que el ataque básico.
       const angle = Math.atan2(dx, dz);
@@ -275,11 +293,14 @@ function trySpecial(player, enemies, now) {
     }
     if (!hit) continue;
     const baseDamage = isGoro ? GORO_SPIN_DAMAGE
-      : isLiWei ? LIWEI_PUSH_DAMAGE
-        : (isTsuki ? TSUKI_LINE_DAMAGE : AKANE_LINE_DAMAGE);
+      : isYan ? YAN_BURST_DAMAGE
+        : isLiWei ? LIWEI_PUSH_DAMAGE
+          : (isTsuki ? TSUKI_LINE_DAMAGE : AKANE_LINE_DAMAGE);
     const damage = Math.round(baseDamage * (player.damageMult || 1));
     const { killed } = dealDamage(enemy, damage);
-    const knockback = isGoro ? GORO_KNOCKBACK : (isLiWei ? LIWEI_KNOCKBACK : 0);
+    const knockback = isGoro ? GORO_KNOCKBACK
+      : isLiWei ? LIWEI_KNOCKBACK
+        : isYan ? YAN_KNOCKBACK : 0;
     if (knockback > 0 && dist > 1e-4) {
       // Empujón radial desde el jugador, limitado al borde de la arena
       const nx = dx / dist;
@@ -302,6 +323,17 @@ function trySpecial(player, enemies, now) {
       enemy.windupUntil = 0;
       enemy.pendingDamage = 0;
       enemy.attackCooldownUntil = Math.max(Number(enemy.attackCooldownUntil) || 0, t + LIWEI_STUN);
+    }
+    if (isYan && !killed) {
+      // Quemadura (DoT): campos en el enemigo, mismo patrón que el stun de
+      // Li Wei. tickSpecials aplica 3 ticks de 5 daño en t+1/t+2/t+3 (15
+      // total = YAN_BURN_DPS × YAN_BURN_DURATION). Reaplicar el burst
+      // refresca la duración; si la quemadura sigue activa se conserva el
+      // calendario de ticks, si no se rearma desde t + YAN_BURN_TICK.
+      enemy.burnUntil = t + YAN_BURN_DURATION;
+      const next = Number(enemy.burnNextTick) || 0;
+      enemy.burnNextTick = (next > t && next <= enemy.burnUntil) ? next : t + YAN_BURN_TICK;
+      enemy.burnTickDamage = Math.round(YAN_BURN_DPS * YAN_BURN_TICK * (player.damageMult || 1));
     }
     emitHit(enemy, damage, killed);
   }
@@ -339,17 +371,48 @@ function applyMeiTick(player, enemies) {
   }
 }
 
+/* ---------- Quemadura (Yan): DoT de 3 s tras el Infierno Prohibido ---------- */
+
 /**
- * Avanza los especiales temporizados por frame (Salto del Fénix de Mei).
- * Aplica los 3 golpes aéreos en sus offsets (0.3/0.9/1.5 s), mueve el arco
- * de salto del jugador (group.position.y, ápice de 1.1 m a los 0.9 s) y
- * aterriza a los 1.8 s. Llamar desde el bucle de juego con el mismo reloj
- * que trySpecial. Inocuo si no hay especial activo.
+ * Avanza la quemadura de los enemigos alcanzados por el burst de Yan.
+ * Cada enemigo quemado lleva burnUntil / burnNextTick / burnTickDamage
+ * (los fija trySpecial, mismo patrón que el stun de Li Wei). Se aplica un
+ * tick de YAN_BURN_DPS × YAN_BURN_TICK (5) por cada segundo alcanzado,
+ * hasta 3 ticks (15 total). El while recupera ticks si un frame se saltó
+ * varios; un enemigo muerto por el burst no se quema, y si muere por el
+ * DoT no recibe ticks póstumos. La quemadura sigue aunque el jugador
+ * muera: el fuego prohibido no se apaga con su alquimista.
+ */
+function tickBurns(enemies, t) {
+  for (const enemy of aliveEnemies(enemies)) {
+    const until = Number(enemy.burnUntil) || 0;
+    let next = Number(enemy.burnNextTick) || 0;
+    if (next <= 0 || next > until) continue; // sin quemadura activa
+    const damage = Number(enemy.burnTickDamage) || YAN_BURN_DPS * YAN_BURN_TICK;
+    while (next <= t && next <= until) {
+      const { killed } = dealDamage(enemy, damage);
+      emitHit(enemy, damage, killed);
+      next += YAN_BURN_TICK;
+      if (killed) break;
+    }
+    enemy.burnNextTick = next;
+  }
+}
+
+/**
+ * Avanza los especiales temporizados por frame: la quemadura de Yan
+ * (Infierno Prohibido) y el Salto del Fénix de Mei. Para Mei aplica los 3
+ * golpes aéreos en sus offsets (0.3/0.9/1.5 s), mueve el arco de salto del
+ * jugador (group.position.y, ápice de 1.1 m a los 0.9 s) y aterriza a los
+ * 1.8 s. Llamar desde el bucle de juego con el mismo reloj que trySpecial.
+ * Inocuo si no hay especial activo ni enemigos quemándose.
  */
 function tickSpecials(player, enemies, now) {
-  if (!player || !player.group || !player.meiSpecial) return;
-  const st = player.meiSpecial;
+  if (!player || !player.group) return;
   const t = Number(now) || 0;
+  tickBurns(enemies, t);
+  const st = player.meiSpecial;
+  if (!st) return;
   const elapsed = t - st.start;
   if (!player.alive || elapsed >= MEI_DURATION) {
     player.group.position.y = 0;
@@ -520,6 +583,12 @@ export const Combat = {
   SHEN_PROJECTILE_DAMAGE,
   SHEN_RANGE,
   SHEN_RAY_CONE_RAD,
+  YAN_BURST_RADIUS,
+  YAN_BURST_DAMAGE,
+  YAN_BURN_DURATION,
+  YAN_BURN_DPS,
+  YAN_BURN_TICK,
+  YAN_KNOCKBACK,
   FLOATER_CAP,
   tryAttack,
   trySpecial,
