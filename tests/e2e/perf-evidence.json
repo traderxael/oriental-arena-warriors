@@ -1,5 +1,5 @@
 {
-  "timestamp": "2026-11-18T01:13:39.352Z",
+  "timestamp": "2026-11-19T18:24:44.432Z",
   "stress25Baja": {
     "fps": 1,
     "avgMs": 1000,
@@ -20,8 +20,8 @@
     "fps": 1,
     "avgMs": 1000,
     "p95": 1000,
-    "calls": 125,
-    "triangles": 342554,
+    "calls": 126,
+    "triangles": 343608,
     "memory": {
       "geometries": 41,
       "textures": 55,
