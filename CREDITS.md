@@ -69,6 +69,22 @@ equivalente de `js/heroes.js` / `js/enemies.js` (fallback siempre jugable).
 
 Tsuki está modelado proceduralmente en `js/heroes.js` con geometría básica de Three.js: pelaje claro, orejas rosadas, armadura jade, obi bermellón y cola. No usa un modelo externo. Su wakizashi reutiliza `assets/props/katana.glb`, con arma procedural si ese archivo no carga.
 
+### Li Wei (procedural)
+
+Original design by Axael Contreras, CC0
+
+### Mei (procedural)
+
+Original design by Axael Contreras, CC0
+
+### Shen (procedural)
+
+Original design by Axael Contreras, CC0
+
+### Yan (procedural)
+
+Original design by Axael Contreras, CC0
+
 Política de assets del proyecto: sólo se commitean assets bajo `assets/` con licencia CC0 o atribución registrada aquí. Si la descarga de un asset falla en cualquier momento, el juego cae a un builder 100% procedural y funciona igualmente.
 
 ## Assets procedurales
