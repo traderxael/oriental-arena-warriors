@@ -1,0 +1,19 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # tests/logic.test.mjs solo usa modulos stdlib de Node y js/logic.js local.
+      # No requiere npm ci. La suite E2E (playwright) queda como verificacion local.
+      - name: Tests unitarios
+        run: npm test
