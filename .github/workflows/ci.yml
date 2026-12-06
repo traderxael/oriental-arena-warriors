@@ -13,7 +13,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      # tests/logic.test.mjs solo usa modulos stdlib de Node y js/logic.js local.
-      # No requiere npm ci. La suite E2E (playwright) queda como verificacion local.
+          cache: npm
+      # tests/logic.test.mjs importa el paquete 'three': sin install falla en CI limpio.
+      - name: Instalar dependencias
+        run: npm ci --ignore-scripts
+      # La suite E2E (playwright) queda como verificacion local.
       - name: Tests unitarios
         run: npm test
